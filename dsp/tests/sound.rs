@@ -1,4 +1,4 @@
-use vguitar_dsp::{Engine, Settings};
+use azul_dsp::{Engine, Settings};
 
 const SR: f32 = 48_000.0;
 

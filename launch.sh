@@ -1,16 +1,16 @@
 #!/bin/sh
-# Used by "Play Guitar.app": opens the amp on the Scarlett with the guitar on.
+# Used by the launcher app: opens the amp on the Scarlett with the guitar on.
 # Layout 1 plays the same stereo sound on outputs 1-2 (speakers) and 3-4 (the 4i4
 # headphone jack).
 # Prints "ok", or a message to show.
 cd "$(dirname "$0")" || exit 1
-APP="$PWD/target/bundles/vguitar.app"
+APP="$PWD/target/bundles/Azul Guitar Studio.app"
 DEVICE="${VG_DEVICE:-Scarlett 4i4 USB}"
 OPEN="${VG_OPEN:-/usr/bin/open}"
-RUNNING="${VG_MATCH:-$APP/Contents/MacOS/vguitar-standalone}"
+RUNNING="${VG_MATCH:-$APP/Contents/MacOS/azul-standalone}"
 
 if [ ! -d "$APP" ]; then
-  echo "The amp app isn't built yet. Run ./run.sh in the vguitar folder once, then try again."; exit 0
+  echo "The amp app isn't built yet. Run ./run.sh in the project folder once, then try again."; exit 0
 fi
 # Already open: just bring it to the front.
 if /usr/bin/pgrep -f "^$RUNNING" >/dev/null; then "$OPEN" "$APP"; echo ok; exit 0; fi

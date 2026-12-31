@@ -1,13 +1,15 @@
+# The ids below are the app's first name. Never change them: saved presets, DAW
+# projects and the Mac's microphone permission are tied to them.
 [vendor]
-name = "vguitar"
+name = "Azul"
 id = "local.vguitar"
 url = "https://example.com"
 au_manufacturer = "Vgtr"
 
 [[plugin]]
-name = "vguitar"
+name = "Azul Guitar Studio"
 bundle_id = "vguitar"
-crate = "vguitar"
+crate = "azul"
 category = "effect"
 fourcc = "Vgui"
 au_tag = "Effects"

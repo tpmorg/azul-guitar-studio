@@ -1,8 +1,8 @@
 //! Play a WAV through the sound code:
-//! cargo run --release -p vguitar-dsp --example render -- in.wav out.wav [clean|room|hall|shimmer|chorus|synth]
+//! cargo run --release -p azul-dsp --example render -- in.wav out.wav [clean|room|hall|shimmer|chorus|synth]
 //! With `demo` as the input it makes its own plucked notes, with `phrase` a melody and a chord.
 
-use vguitar_dsp::{Engine, Settings};
+use azul_dsp::{Engine, Settings};
 
 /// A rough plucked string, only good enough to hear the effects working.
 fn demo() -> (Vec<f32>, u32) {

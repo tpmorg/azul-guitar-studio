@@ -4,10 +4,10 @@ mod window;
 
 use std::sync::Arc;
 
-use VguitarParamsParamId as P;
+use AzulParamsParamId as P;
 use truce::prelude::*;
 use truce_egui::EguiEditor;
-use vguitar_dsp::{Engine, Settings};
+use azul_dsp::{Engine, Settings};
 
 #[derive(ParamEnum)]
 pub enum Input {
@@ -22,7 +22,7 @@ pub enum Input {
 // Ids are fixed so that saved Reaper projects survive later changes.
 // Never reuse or renumber one.
 #[derive(Params)]
-pub struct VguitarParams {
+pub struct AzulParams {
     #[param(id = 0, name = "Input", default = 0)]
     pub source: EnumParam<Input>,
     #[param(id = 1, name = "Input Level", range = "linear(-24, 24)", default = 0.0, unit = "dB")]
@@ -89,7 +89,7 @@ pub struct VguitarParams {
     pub meter_right: MeterSlot,
 }
 
-impl VguitarParams {
+impl AzulParams {
     /// The toolkit rounds Hz to whole numbers, which hides most of this knob.
     fn slow_hz(&self, hz: f64) -> String {
         format!("{hz:.2} Hz")
@@ -127,7 +127,7 @@ impl VguitarParams {
     }
 }
 
-pub struct Vguitar;
+pub struct Azul;
 
 pub struct State {
     engine: Engine,
@@ -140,8 +140,8 @@ impl Default for State {
     }
 }
 
-impl PluginLogic for Vguitar {
-    type Params = VguitarParams;
+impl PluginLogic for Azul {
+    type Params = AzulParams;
     type DspState = State;
 
     /// The app gets a second layout with the same stereo pair on outputs 1-2
@@ -159,14 +159,14 @@ impl PluginLogic for Vguitar {
         layouts
     }
 
-    fn reset(state: &mut State, params: &VguitarParams, config: &AudioConfig) {
+    fn reset(state: &mut State, params: &AzulParams, config: &AudioConfig) {
         state.sample_rate = config.sample_rate;
         state.engine = Engine::new(config.sample_rate as f32, &params.settings());
     }
 
     fn process(
         state: &mut State,
-        params: &VguitarParams,
+        params: &AzulParams,
         buffer: &mut AudioBuffer,
         _events: &EventList,
         context: &mut ProcessContext,
@@ -209,7 +209,7 @@ impl PluginLogic for Vguitar {
         (state.sample_rate * 20.0) as u32
     }
 
-    fn editor(params: Arc<VguitarParams>) -> Box<dyn Editor> {
+    fn editor(params: Arc<AzulParams>) -> Box<dyn Editor> {
         EguiEditor::new(params, window::SIZE, window::draw)
             .with_visuals(truce_egui::theme::dark())
             .with_font(window::TEXT_FONT)
@@ -218,8 +218,8 @@ impl PluginLogic for Vguitar {
 }
 
 truce::plugin! {
-    logic: Vguitar,
-    params: VguitarParams,
+    logic: Azul,
+    params: AzulParams,
 }
 
 truce::enable_rt_paranoid!();

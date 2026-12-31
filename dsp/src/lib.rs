@@ -1,4 +1,4 @@
-//! The sound of vguitar: guitar -> acoustic amp (+ synth) -> chorus -> delay -> reverb -> output.
+//! The sound of Azul: guitar -> acoustic amp (+ synth) -> chorus -> delay -> reverb -> output.
 //!
 //! This crate knows nothing about windows, plugins or audio devices. It takes
 //! one mono guitar signal and returns stereo, one sample at a time.

@@ -1,10 +1,10 @@
 [package]
-name = "vguitar-dsp"
+name = "azul-dsp"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "The sound of vguitar. No plugin toolkit in here, so it can move to another one."
+description = "The sound of Azul Guitar Studio. No plugin toolkit in here, so it can move to another one."
 
 [dev-dependencies]
 hound = "3.5"

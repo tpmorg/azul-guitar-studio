@@ -4,5 +4,5 @@
 //! howl. Press Cmd+I in the window to turn the guitar on.
 
 fn main() {
-    truce_standalone::run::<vguitar::Plugin>();
+    truce_standalone::run::<azul::Plugin>();
 }

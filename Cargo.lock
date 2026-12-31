@@ -129,6 +129,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
+name = "azul"
+version = "0.1.0"
+dependencies = [
+ "azul-dsp",
+ "egui",
+ "truce",
+ "truce-clap",
+ "truce-core",
+ "truce-egui",
+ "truce-params",
+ "truce-standalone",
+ "truce-test",
+ "truce-vst3",
+]
+
+[[package]]
+name = "azul-dsp"
+version = "0.1.0"
+dependencies = [
+ "hound",
+]
+
+[[package]]
 name = "backtrace"
 version = "0.3.77"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2374,29 +2397,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vguitar"
-version = "0.1.0"
-dependencies = [
- "egui",
- "truce",
- "truce-clap",
- "truce-core",
- "truce-egui",
- "truce-params",
- "truce-standalone",
- "truce-test",
- "truce-vst3",
- "vguitar-dsp",
-]
-
-[[package]]
-name = "vguitar-dsp"
-version = "0.1.0"
-dependencies = [
- "hound",
-]
 
 [[package]]
 name = "walkdir"

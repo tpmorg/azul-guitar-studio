@@ -1,11 +1,11 @@
-# azul-guitar-studio
+# Azul Guitar Studio
 
 An acoustic amp, chorus, delay and reverb for a guitar with a built-in pickup,
 plus a quiet flute-like synth tone driven by the guitar's own sound, written in Rust. It is a small, focused alternative to big amp simulators: one signal
 path, one window, no menus of models. It is built around a nylon or
 acoustic-style guitar with a piezo pickup, plugged into an audio interface.
 
-The app and plugin are currently named `vguitar`. The same code builds as:
+The same code builds as:
 
 - a standalone Mac app
 - a CLAP plugin and a VST3 plugin
@@ -180,18 +180,19 @@ From the project folder, once:
     ./run.sh                    # build and open the app
     ./run.sh -- --buffer 64     # ask for less lag
 
-The app is left at `target/bundles/vguitar.app`. When opened directly it starts
+The app is left at `target/bundles/Azul Guitar Studio.app`. When opened directly it starts
 with the guitar off, so the laptop's own microphone and speakers don't howl.
 Press Cmd+I to turn it on, and pick the audio devices in the menu bar.
 
 ### The launcher
 
-`Play Guitar.app` opens the amp on a Scarlett 4i4 with the guitar already on.
-It isn't in git; make it with:
+The launcher opens the amp on a Scarlett 4i4 with the guitar already on. It has
+the same name as the app itself, but lives in the project folder. It isn't in
+git; make it with:
 
-    osacompile -o "Play Guitar.app" launcher.applescript
-    cp assets/icon.icns "Play Guitar.app/Contents/Resources/applet.icns"
-    codesign --force --sign - "Play Guitar.app"
+    osacompile -o "Azul Guitar Studio.app" launcher.applescript
+    cp assets/icon.icns "Azul Guitar Studio.app/Contents/Resources/applet.icns"
+    codesign --force --sign - "Azul Guitar Studio.app"
 
 Keep it in this folder and use an alias for the Dock or Desktop. Its settings
 are in `launch.sh`. For another interface, change `DEVICE` there. It uses
@@ -210,7 +211,7 @@ In a terminal with the `export` lines above set:
 
 ## Try it without a guitar
 
-    cargo run --release -p vguitar-dsp --example render -- demo out.wav shimmer
+    cargo run --release -p azul-dsp --example render -- demo out.wav shimmer
 
 Use a WAV path in place of `demo` to process a recording. The last word is one
 of `clean`, `room`, `hall`, `shimmer`, `chorus` or `synth`. Use `phrase` in place of `demo` for a
@@ -230,7 +231,7 @@ memory use while playing.
   192 kHz the app received the guitar but nothing was heard; it worked at 48 kHz.
   The app's `--sample-rate` option does not change the interface's own setting.
 - **Plug headphones into the interface,** not the Mac.
-- **Allow microphone access** for vguitar, then quit and reopen it.
+- **Allow microphone access** for Azul Guitar Studio, then quit and reopen it.
 - **Watch the Input meter.** If it doesn't move, try Input 2 and check the gain.
 
 ## Licence

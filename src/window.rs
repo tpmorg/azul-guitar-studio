@@ -10,7 +10,7 @@
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
-use crate::{P, VguitarParams};
+use crate::{P, AzulParams};
 use egui::{
     Align2, Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Id, Mesh, Painter,
     Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
@@ -18,7 +18,7 @@ use egui::{
 use truce_core::editor::{PluginContext, PluginContextReadF32};
 use truce_params::Params;
 
-type Ctx = PluginContext<VguitarParams>;
+type Ctx = PluginContext<AzulParams>;
 
 pub const SIZE: (u32, u32) = (1230, 456);
 pub const TEXT_FONT: &[u8] = include_bytes!("../assets/fonts/Barlow-Medium.ttf");
