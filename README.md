@@ -185,8 +185,12 @@ memory use while playing.
 - **Allow microphone access** for vguitar, then quit and reopen it.
 - **Watch the Input meter.** If it doesn't move, try Input 2 and check the gain.
 
-## Licences
+## Licence
 
-truce is under [its own licence](https://github.com/truce-audio/truce/blob/main/LICENSE):
-MIT or Apache-2.0, with a restriction on selling truce itself as a framework.
-This project does not have a licence of its own yet.
+This project is open source under the [MIT licence](LICENSE).
+
+The libraries it uses keep their own licences. truce, the app and plugin
+toolkit, is under [its own licence](https://github.com/truce-audio/truce/blob/main/LICENSE):
+MIT or Apache-2.0, with a restriction on offering truce itself to other
+developers as a commercial framework or service. Making and selling plugins
+with it is allowed.
