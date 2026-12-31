@@ -1,6 +1,6 @@
 //! Play a WAV through the sound code:
-//! cargo run --release -p vguitar-dsp --example render -- in.wav out.wav [clean|room|hall|shimmer|chorus]
-//! With `demo` as the input it makes its own plucked notes.
+//! cargo run --release -p vguitar-dsp --example render -- in.wav out.wav [clean|room|hall|shimmer|chorus|flute|flute-loud|brass|voice]
+//! With `demo` as the input it makes its own plucked notes, with `phrase` a melody and a chord.
 
 use vguitar_dsp::{Engine, Settings};
 
@@ -28,14 +28,59 @@ fn demo() -> (Vec<f32>, u32) {
     (out, sr as u32)
 }
 
+/// A made-up melody with vibrato, ending on a chord. Not a real guitar either.
+fn phrase() -> (Vec<f32>, u32) {
+    const SR: f32 = 48_000.0;
+    // MIDI note, start and length in beats, how hard it is picked.
+    let notes = [
+        (62, 0.0, 0.5, 0.7), (66, 0.5, 0.5, 0.75), (69, 1.0, 0.5, 0.8), (73, 1.5, 1.5, 1.0),
+        (71, 3.0, 0.5, 0.8), (69, 3.5, 0.5, 0.7), (71, 4.0, 2.0, 0.9),
+        (67, 6.0, 0.5, 0.7), (71, 6.5, 0.5, 0.8), (74, 7.0, 0.5, 0.9), (78, 7.5, 1.5, 1.0),
+        (76, 9.0, 0.5, 0.8), (74, 9.5, 0.5, 0.75), (69, 10.0, 3.0, 0.9),
+        (50, 13.5, 4.0, 0.5), (57, 13.55, 4.0, 0.5), (62, 13.6, 4.0, 0.5), (66, 13.65, 4.0, 0.5), (73, 13.7, 4.0, 0.5),
+    ];
+    let beat = 0.6 * SR;
+    let mut out = vec![0.0; (17.5 * beat) as usize];
+    let mut seed = 7u32;
+    for (key, start, len, hard) in notes {
+        let hz = 440.0 * ((key as f32 - 69.0) / 12.0).exp2();
+        let (from, len) = ((start * beat) as usize, len * beat / SR);
+        let mut phase = 0.0f32;
+        let mut thump = 0.0;
+        for (n, o) in out[from..].iter_mut().enumerate() {
+            let t = n as f32 / SR;
+            // The finger lifts at the end of the note.
+            let held = (-(t - len).max(0.0) * 45.0).exp();
+            if held < 1e-3 {
+                break;
+            }
+            let wobble = 0.0045 * ((t - 0.35) * 3.0).clamp(0.0, 1.0) * (t * 5.2 * std::f32::consts::TAU).sin();
+            phase = (phase + hz * (1.0 + wobble) / SR).fract();
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            thump += (seed as f32 / u32::MAX as f32 - 0.5 - thump) * 0.25;
+            let string: f32 = (1..=16)
+                .map(|k| {
+                    let k = k as f32;
+                    let plucked = (k * std::f32::consts::PI * 0.19).sin().abs() / k.powf(1.35 - 0.3 * hard);
+                    plucked * (phase * k * std::f32::consts::TAU).sin() * (-t * (0.7 + hz / 500.0 + 0.45 * k)).exp()
+                })
+                .sum();
+            *o += (string + thump * 0.8 * (-t * 160.0).exp()) * (t / 0.0015).min(1.0) * held * hard * 0.32;
+        }
+    }
+    (out, SR as u32)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, output, rest @ ..] = &args[..] else {
-        eprintln!("usage: render <in.wav|demo> <out.wav> [clean|room|hall|shimmer|chorus]");
+        eprintln!("usage: render <in.wav|demo|phrase> <out.wav> [clean|room|hall|shimmer|chorus|flute|flute-loud|brass|voice]");
         std::process::exit(2);
     };
     let (guitar, sr) = if input == "demo" {
         demo()
+    } else if input == "phrase" {
+        phrase()
     } else {
         let mut w = hound::WavReader::open(input).expect("can't open the input");
         let spec = w.spec();
@@ -54,6 +99,10 @@ fn main() {
         "room" => Settings { delay_on: false, size: 0.1, decay_s: 1.2, reverb_mix: 0.2, ..d },
         "shimmer" => Settings { size: 1.0, decay_s: 8.0, shimmer: 0.6, reverb_mix: 0.5, ..d },
         "chorus" => Settings { chorus_on: true, delay_on: false, size: 0.4, decay_s: 1.8, reverb_mix: 0.15, ..d },
+        "flute" => Settings { synth_on: true, ..d },
+        "voice" => Settings { synth_on: true, delay_on: false, reverb_on: false, amp_on: false, ..d },
+        "flute-loud" => Settings { synth_on: true, synth_level: 0.45, ..d },
+        "brass" => Settings { synth_on: true, synth_bright: 0.7, ..d },
         _ => d,
     };
     let mut e = Engine::new(sr as f32, &s);

@@ -89,6 +89,7 @@ fn worst_case_settings_stay_controlled_and_die_away() {
     for sr in [44_100.0, 48_000.0, 96_000.0] {
         let s = Settings {
             input_db: 12.0, output_db: 12.0, amp_on: true, body: 1.0, bass_db: 12.0, mid_db: 12.0, treble_db: 12.0,
+            synth_on: true, synth_level: 1.0, synth_bright: 1.0,
             chorus_on: true, chorus_hz: 3.5, chorus_depth: 1.0, chorus_mix: 0.5, chorus_width: 1.0,
             delay_on: true, delay_ms: 20.0, repeats: 0.9, delay_mix: 1.0,
             reverb_on: true, size: 1.0, decay_s: 20.0, tone_hz: 12_000.0, shimmer: 1.0, reverb_mix: 1.0,
@@ -130,7 +131,7 @@ fn a_bad_sample_does_not_break_the_sound() {
 #[test]
 fn turning_knobs_does_not_click() {
     let a = Settings::default();
-    let b = Settings { body: 1.0, bass_db: 10.0, treble_db: -10.0, size: 0.1, reverb_mix: 0.9, delay_mix: 0.8, delay_ms: 700.0, shimmer: 0.8, chorus_on: true, chorus_depth: 1.0, chorus_width: 1.0, amp_on: false, ..a };
+    let b = Settings { body: 1.0, bass_db: 10.0, treble_db: -10.0, size: 0.1, reverb_mix: 0.9, delay_mix: 0.8, delay_ms: 700.0, shimmer: 0.8, synth_on: true, synth_level: 1.0, chorus_on: true, chorus_depth: 1.0, chorus_width: 1.0, amp_on: false, ..a };
     let mut e = Engine::new(SR, &a);
     let input = sine(110.0, 0.2);
     let (mut last, mut worst) = (0.0f32, 0.0f32);
@@ -208,5 +209,98 @@ fn chorus_keeps_the_volume_about_the_same() {
         let change = to_db(rms(&run(SR, s, 4.0, input)) / plain);
         println!("width {width}: {change:.1} dB");
         assert!(change.abs() < 2.5, "{change}");
+    }
+}
+
+/// A plucked string: every overtone fades at its own speed. Starts at `from` seconds.
+fn pluck(hz: f32, from: f32, n: usize) -> f32 {
+    let t = n as f32 / SR - from;
+    if t < 0.0 {
+        return 0.0;
+    }
+    let attack = (t / 0.002).min(1.0);
+    (1..=10)
+        .map(|k| {
+            let k = k as f32;
+            (std::f32::consts::TAU * (hz * k * t).fract()).sin() * (-t * (0.6 + 0.5 * k)).exp() / k.powf(1.2)
+        })
+        .sum::<f32>()
+        * attack
+        * 0.15
+}
+
+/// The synth alone: the sound with it, minus the sound without it.
+fn synth_only(secs: f32, input: impl Fn(usize) -> f32) -> Vec<f32> {
+    let s = Settings { synth_on: true, synth_level: 1.0, ..dry() };
+    let with = run(SR, s, secs, &input);
+    let without = run(SR, dry(), secs, &input);
+    with.iter().zip(&without).map(|(a, b)| a.0 - b.0).collect()
+}
+
+fn loudness(x: &[f32]) -> f32 {
+    to_db((x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt())
+}
+
+/// Average pitch from upward zero crossings.
+fn pitch_of(x: &[f32]) -> f32 {
+    let c: Vec<f32> = (1..x.len()).filter(|n| x[n - 1] < 0.0 && x[*n] >= 0.0).map(|n| n as f32 - x[n] / (x[n] - x[n - 1])).collect();
+    if c.len() < 2 {
+        return 0.0;
+    }
+    SR * (c.len() - 1) as f32 / (c[c.len() - 1] - c[0])
+}
+
+#[test]
+fn synth_sings_the_note_you_play_quickly_and_in_tune() {
+    for hz in [82.41, 110.0, 146.83, 196.0, 246.94, 329.63, 440.0, 659.26, 987.77, 1318.5] {
+        let out = synth_only(1.0, |n| pluck(hz, 0.2, n));
+        let cents = 1200.0 * (pitch_of(&out[19_200..38_400]) / hz).log2();
+        let loud = loudness(&out[19_200..24_000]);
+        // Time to reach half its level.
+        let start = (9_600..out.len() - 480).step_by(48).find(|n| loudness(&out[*n..n + 480]) > loud - 6.0).unwrap();
+        let ms = (start + 240 - 9_600) as f32 / 48.0;
+        println!("{hz:7.1} Hz: {cents:+.1} cents, half level after {ms:.0} ms, {loud:.0} dB");
+        assert!(cents.abs() < 6.0, "{hz}: {cents}");
+        assert!(ms < 110.0, "{hz}: {ms}");
+    }
+}
+
+#[test]
+fn synth_steps_back_for_chords_and_silence() {
+    let note = loudness(&synth_only(1.5, |n| pluck(220.0, 0.1, n))[24_000..]);
+    let chords: [(&str, &[f32]); 10] = [
+        ("E major", &[82.41, 123.47, 164.81, 207.65, 246.94, 329.63]),
+        ("A minor", &[110.0, 164.81, 220.0, 261.63, 329.63]),
+        ("D major", &[146.83, 220.0, 293.66, 369.99]),
+        ("G maj7", &[98.0, 246.94, 293.66, 369.99]),
+        ("E and G", &[329.63, 392.0]),
+        ("low fifth", &[110.0, 164.81]),
+        ("fifth", &[196.0, 293.66]),
+        ("high fifth", &[329.63, 493.88]),
+        ("fourth", &[246.94, 329.63]),
+        ("third", &[261.63, 329.63]),
+    ];
+    for (name, notes) in chords {
+        let out = synth_only(1.5, |n| notes.iter().enumerate().map(|(i, f)| pluck(*f, 0.1 + i as f32 * 0.008, n)).sum::<f32>() * 0.6);
+        let left = loudness(&out[24_000..]) - note;
+        println!("{name}: {left:.0} dB against a single note, at {:.0} Hz", pitch_of(&out[24_000..36_000]));
+        assert!(left < -30.0, "{name}: {left}");
+    }
+    let hiss = synth_only(1.0, |n| ((n as u32).wrapping_mul(2_654_435_761) as f32 / u32::MAX as f32 - 0.5) * 0.002);
+    assert!(loudness(&hiss) < -100.0);
+}
+
+#[test]
+fn synth_follows_a_run_without_wrong_notes() {
+    let notes = [220.0, 246.94, 261.63, 329.63, 293.66, 440.0, 392.0, 110.0];
+    // Eight notes a second, each one stopping the last.
+    let out = synth_only(1.0, |n| {
+        let i = (n / 6_000).min(7);
+        pluck(notes[i], i as f32 * 0.125, n)
+    });
+    for (i, hz) in notes.iter().enumerate() {
+        let cents = 1200.0 * (pitch_of(&out[i * 6_000 + 3_000..(i + 1) * 6_000]) / hz).log2();
+        println!("{hz}: {cents:+.0} cents");
+        assert!(cents.abs() < 30.0, "{hz}: {cents}");
     }
 }
