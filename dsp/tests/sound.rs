@@ -231,7 +231,7 @@ fn pluck(hz: f32, from: f32, n: usize) -> f32 {
 
 /// The synth alone: the sound with it, minus the sound without it.
 fn synth_only(secs: f32, input: impl Fn(usize) -> f32) -> Vec<f32> {
-    let s = Settings { synth_on: true, synth_blend: 1.0, synth_swell: 0.0, ..dry() };
+    let s = Settings { synth_on: true, synth_blend: 1.0, ..dry() };
     let with = run(SR, s, secs, &input);
     let without = run(SR, dry(), secs, &input);
     with.iter().zip(&without).map(|(a, b)| a.0 - b.0).collect()
@@ -253,7 +253,7 @@ fn synth_is_a_clean_octave_above_and_quick() {
         let start = (4_800..24_000).step_by(48).find(|n| loudness(&out[*n..n + 480]) > later - 6.0).unwrap();
         let ms = (start - 4_800) as f32 / 48.0;
         println!("{hz:7.1} Hz: {cents:+} cents, half level after {ms:.0} ms, next tone {:.0} dB", at(4.0) - at(2.0));
-        assert!(cents.abs() <= 5 && ms < 120.0);
+        assert!(cents.abs() <= 5 && ms < 45.0);
         assert!(at(4.0) < at(2.0) - 12.0 && at(1.0) < at(2.0) - 20.0 && at(3.0) < at(2.0) - 20.0);
     }
 }

@@ -17,8 +17,7 @@ The app and plugin are currently named `vguitar`. The same code builds as:
 - The CLAP and VST3 plugins build, but have not been loaded in a DAW yet.
 - The body resonances are starting values. They have not been measured from a
   real guitar or fine-tuned by ear yet.
-- The synth has been tested with made-up plucked notes, not yet with a real
-  guitar. MIDI support has not been started.
+- The synth has been played on one real guitar and is still being tuned by ear. MIDI support has not been started.
 
 ## How the sound works
 
@@ -121,7 +120,7 @@ an original design, not a copy of any product.
 | 14 | Treble | -12 to 12 dB | 0 dB |
 | 50 | Synth On | on / off | off |
 | 51 | Synth Blend | 0 to 100 % | 40 % |
-| 52 | Synth Swell | 0 to 100 % | 40 % |
+| 52 | Synth Swell | 0 to 100 % | 15 % |
 | 40 | Chorus On | on / off | off |
 | 41 | Chorus Rate | 0.3 to 3.5 Hz (log) | 0.8 Hz |
 | 42 | Chorus Depth | 0 to 100 % | 50 % |

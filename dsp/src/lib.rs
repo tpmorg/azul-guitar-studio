@@ -63,7 +63,7 @@ impl Default for Settings {
             treble_db: 0.0,
             synth_on: false,
             synth_blend: 0.4,
-            synth_swell: 0.4,
+            synth_swell: 0.15,
             chorus_on: false,
             chorus_hz: 0.8,
             chorus_depth: 0.5,

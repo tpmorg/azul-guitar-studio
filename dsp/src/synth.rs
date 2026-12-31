@@ -22,6 +22,12 @@ const HOLD_BACK: f32 = 1.6;
 /// The bands run at about this rate. Nothing in here is above 3.5 kHz, so
 /// running them more often would only cost power.
 const RATE: f32 = 12_000.0;
+/// Band width in Hz: a fixed part, plus a share of the band's pitch. Wider
+/// reacts sooner, but notes a step apart start to blur.
+const WIDTH: (f32, f32) = (6.0, 0.036);
+/// How soon, in ms, a band believes a new note, and how soon it doubts one.
+const BELIEVE: f32 = 5.0;
+const DOUBT: f32 = 35.0;
 const BREATH: f32 = 0.03;
 /// Far below hearing. Keeps the numbers from shrinking so far that the
 /// processor slows down.
@@ -82,6 +88,7 @@ pub struct Synth {
     quick: f32,
     lean: f32,
     steady: f32,
+    waver: f32,
     up: f32,
     down: f32,
     ease: [f32; 2],
@@ -108,7 +115,7 @@ impl Synth {
         for (n, b) in bands.iter_mut().enumerate() {
             let hz = LOWEST * (n as f32 / 12.0).exp2();
             // Low bands are narrower, to keep low notes apart.
-            let width = 4.0 + 0.024 * hz;
+            let width = WIDTH.0 + WIDTH.1 * hz;
             let (im, re) = (TAU * hz / sr).sin_cos();
             b.keep = (-TAU * width / sr).exp();
             b.spin = C { re, im };
@@ -127,9 +134,10 @@ impl Synth {
             to: 0.0,
             bands,
             sr,
-            quick: coef(15.0),
+            quick: coef(3.0),
             lean: coef(20.0),
-            steady: coef(35.0),
+            steady: coef(BELIEVE),
+            waver: coef(DOUBT),
             up: 0.0,
             down: 0.0,
             ease: [coef(60.0), coef(500.0)],
@@ -149,10 +157,12 @@ impl Synth {
     pub fn set(&mut self, s: &Settings) {
         self.on.set(f32::from(u8::from(s.synth_on)));
         self.blend.set(s.synth_blend.clamp(0.0, 1.0));
-        // From about 20 ms to half a second, and a fade about three times that.
-        let ms = 20.0 * 25f32.powf(s.synth_swell.clamp(0.0, 1.0));
+        // The rise goes from 3 ms to half a second. The fade never gets as short.
+        let swell = s.synth_swell.clamp(0.0, 1.0);
+        let ms = 3.0 * 160f32.powf(swell);
+        let fade = 110.0 * 11f32.powf(swell);
         self.up = 1.0 - (-1000.0 / (ms * self.sr)).exp();
-        self.down = 1.0 - (-1000.0 / ((60.0 + ms * 2.5) * self.sr)).exp();
+        self.down = 1.0 - (-1000.0 / (fade * self.sr)).exp();
     }
 
     fn noise(&mut self, which: usize) -> f32 {
@@ -227,7 +237,7 @@ impl Synth {
             let spin = b.spin.times(b.spin).times(C { re: 1.0, im: 2.0 * b.off });
             let t = b.tone.times(spin);
             let fit = t.re * turn.re + t.im * turn.im;
-            b.agree += (fit - b.agree) * self.steady;
+            b.agree += (fit - b.agree) * if fit > b.agree { self.steady } else { self.waver };
             // A tone nobody can hear yet may jump into place.
             let lean = (self.lean * sure * (1.0 + 10.0 * size / (size + 20.0 * b.level))).min(1.0);
             let t = C { re: t.re + (turn.re - t.re) * lean, im: t.im + (turn.im - t.im) * lean };

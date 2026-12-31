@@ -45,7 +45,7 @@ pub struct VguitarParams {
     pub synth_on: BoolParam,
     #[param(id = 51, name = "Synth Blend", group = "Synth", range = "linear(0, 1)", default = 0.4, unit = "%")]
     pub synth_blend: FloatParam,
-    #[param(id = 52, name = "Synth Swell", group = "Synth", range = "linear(0, 1)", default = 0.4, unit = "%")]
+    #[param(id = 52, name = "Synth Swell", group = "Synth", range = "linear(0, 1)", default = 0.15, unit = "%")]
     pub synth_swell: FloatParam,
 
     #[param(id = 40, name = "Chorus On", group = "Chorus", default = false)]
