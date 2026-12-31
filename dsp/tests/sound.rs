@@ -241,72 +241,53 @@ fn loudness(x: &[f32]) -> f32 {
     to_db((x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt())
 }
 
-/// Average pitch from upward zero crossings.
-fn pitch_of(x: &[f32]) -> f32 {
-    let c: Vec<f32> = (1..x.len()).filter(|n| x[n - 1] < 0.0 && x[*n] >= 0.0).map(|n| n as f32 - x[n] / (x[n] - x[n - 1])).collect();
-    if c.len() < 2 {
-        return 0.0;
-    }
-    SR * (c.len() - 1) as f32 / (c[c.len() - 1] - c[0])
-}
-
 #[test]
-fn whistle_sings_the_note_you_play_quickly_and_in_tune() {
-    for hz in [82.41, 110.0, 146.83, 196.0, 246.94, 329.63, 440.0, 659.26, 987.77, 1318.5] {
-        let out = whistle_only(1.0, |n| pluck(hz, 0.2, n));
-        let cents = 1200.0 * (pitch_of(&out[19_200..38_400]) / (2.0 * hz)).log2();
-        let loud = loudness(&out[19_200..24_000]);
-        // Time to reach half its level.
-        let start = (9_600..out.len() - 480).step_by(48).find(|n| loudness(&out[*n..n + 480]) > loud - 6.0).unwrap();
-        let ms = (start + 240 - 9_600) as f32 / 48.0;
-        println!("{hz:7.1} Hz: {cents:+.1} cents, half level after {ms:.0} ms, {loud:.0} dB");
-        assert!(cents.abs() < 6.0, "{hz}: {cents}");
-        assert!(ms < 110.0, "{hz}: {ms}");
+fn whistle_is_a_clean_octave_above_and_quick() {
+    for hz in [82.41, 110.0, 146.83, 190.0, 246.94, 329.63, 440.0, 659.26, 987.77, 1318.5] {
+        let out = whistle_only(1.2, |n| pluck(hz, 0.1, n));
+        let part: Vec<_> = out[19_200..43_200].iter().map(|x| (*x, 0.0)).collect();
+        let at = |ratio: f32| to_db(level_at(&part, hz * ratio));
+        let near = |c: i32| level_at(&part, 2.0 * hz * (c as f32 / 1200.0).exp2());
+        let cents = (-10..=10).map(|c| c * 5).max_by(|a, b| near(*a).total_cmp(&near(*b))).unwrap();
+        let later = loudness(&out[24_000..28_800]);
+        let start = (4_800..24_000).step_by(48).find(|n| loudness(&out[*n..n + 480]) > later - 6.0).unwrap();
+        let ms = (start - 4_800) as f32 / 48.0;
+        println!("{hz:7.1} Hz: {cents:+} cents, half level after {ms:.0} ms, next tone {:.0} dB", at(4.0) - at(2.0));
+        assert!(cents.abs() <= 5 && ms < 45.0);
+        assert!(at(4.0) < at(2.0) - 12.0 && at(1.0) < at(2.0) - 20.0 && at(3.0) < at(2.0) - 20.0);
     }
 }
 
 #[test]
-fn whistle_steps_back_for_chords_and_silence() {
-    let note = loudness(&whistle_only(1.5, |n| pluck(220.0, 0.1, n))[24_000..]);
-    let chords: [(&str, &[f32]); 10] = [
-        ("E major", &[82.41, 123.47, 164.81, 207.65, 246.94, 329.63]),
-        ("A minor", &[110.0, 164.81, 220.0, 261.63, 329.63]),
-        ("D major", &[146.83, 220.0, 293.66, 369.99]),
-        ("G maj7", &[98.0, 246.94, 293.66, 369.99]),
-        ("E and G", &[329.63, 392.0]),
-        ("low fifth", &[110.0, 164.81]),
-        ("fifth", &[196.0, 293.66]),
-        ("high fifth", &[329.63, 493.88]),
-        ("fourth", &[246.94, 329.63]),
-        ("third", &[261.63, 329.63]),
-    ];
-    for (name, notes) in chords {
-        let out = whistle_only(1.5, |n| notes.iter().enumerate().map(|(i, f)| pluck(*f, 0.1 + i as f32 * 0.008, n)).sum::<f32>() * 0.6);
-        let left = loudness(&out[24_000..]) - note;
-        println!("{name}: {left:.0} dB against a single note, at {:.0} Hz", pitch_of(&out[24_000..36_000]));
-        assert!(left < -30.0, "{name}: {left}");
-    }
-    let hiss = whistle_only(1.0, |n| ((n as u32).wrapping_mul(2_654_435_761) as f32 / u32::MAX as f32 - 0.5) * 0.002);
-    assert!(loudness(&hiss) < -100.0);
-}
-
-#[test]
-fn whistle_follows_a_run_without_wrong_notes() {
-    let notes = [220.0, 246.94, 261.63, 329.63, 293.66, 440.0, 392.0, 110.0];
-    // Eight notes a second, each one stopping the last.
-    let out = whistle_only(1.0, |n| {
-        let i = (n / 6_000).min(7);
-        pluck(notes[i], i as f32 * 0.125, n)
+fn whistle_never_drops_out_in_a_line() {
+    // Eight notes, each still ringing when the next one starts.
+    let notes = [220.0, 246.94, 261.63, 329.63, 293.66, 440.0, 392.0, 330.0];
+    let out = whistle_only(1.3, |n| {
+        let t = n as f32 / SR;
+        notes
+            .iter()
+            .enumerate()
+            .map(|(i, hz)| pluck(*hz, i as f32 * 0.15, n) * (-(t - i as f32 * 0.15 - 0.25).max(0.0) * 45.0).exp())
+            .sum()
     });
-    for (i, hz) in notes.iter().enumerate() {
-        // Breath hides the zero crossings of so short a note, so look for the
-        // strongest pitch within two semitones instead.
-        let part: Vec<_> = out[i * 6_000 + 3_000..(i + 1) * 6_000].iter().map(|x| (*x, 0.0)).collect();
-        let level = |c: i32| level_at(&part, 2.0 * hz * (c as f32 / 1200.0).exp2());
-        let cents = (-20..=20).map(|c| c * 10).max_by(|a, b| level(*a).total_cmp(&level(*b))).unwrap();
-        println!("{hz}: {cents:+} cents");
-        assert!(cents.abs() <= 30, "{hz}: {cents}");
+    let levels: Vec<f32> = out[4_800..].chunks(1_200).map(loudness).collect();
+    let (low, high) = levels.iter().fold((0.0f32, -200.0f32), |(a, b), x| (a.min(*x), b.max(*x)));
+    println!("between {low:.0} and {high:.0} dB");
+    assert!(high - low < 12.0);
+}
+
+#[test]
+fn whistle_plays_chords_and_ignores_silence() {
+    for chord in [&[196.0, 246.94, 293.66][..], &[329.63, 392.0], &[110.0, 164.81, 277.18]] {
+        let out = whistle_only(1.5, |n| chord.iter().map(|hz| pluck(*hz, 0.1, n)).sum::<f32>() * 0.6);
+        let part: Vec<_> = out[24_000..].iter().map(|x| (*x, 0.0)).collect();
+        let quietest = chord.iter().map(|hz| to_db(level_at(&part, 2.0 * hz))).fold(0.0, f32::min);
+        // Doubling two notes in one band would also make their sum.
+        let wrong = chord.windows(2).map(|w| to_db(level_at(&part, w[0] + w[1]))).fold(-200.0, f32::max);
+        println!("{chord:?}: quietest note {quietest:.0} dB, loudest wrong one {wrong:.0} dB");
+        assert!(wrong < quietest - 5.0);
     }
+    assert!(loudness(&whistle_only(0.5, |_| 0.0)) < -150.0);
 }
 
 #[test]

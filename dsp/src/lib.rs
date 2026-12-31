@@ -1,4 +1,4 @@
-//! The sound of vguitar: guitar -> acoustic amp (+ tin whistle) -> chorus -> delay -> reverb -> output.
+//! The sound of vguitar: guitar -> acoustic amp (+ whistle) -> chorus -> delay -> reverb -> output.
 //!
 //! This crate knows nothing about windows, plugins or audio devices. It takes
 //! one mono guitar signal and returns stereo, one sample at a time.
@@ -7,7 +7,6 @@ mod amp;
 mod chorus;
 mod delay;
 mod filter;
-mod follow;
 mod reverb;
 mod whistle;
 

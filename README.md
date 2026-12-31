@@ -1,7 +1,7 @@
 # azul-guitar-studio
 
 An acoustic amp, chorus, delay and reverb for a guitar with a built-in pickup,
-plus a quiet tin whistle that follows single notes, written in Rust. It is a small, focused alternative to big amp simulators: one signal
+plus a quiet whistle-like tone made from the guitar's own sound, written in Rust. It is a small, focused alternative to big amp simulators: one signal
 path, one window, no menus of models. It is built around a nylon or
 acoustic-style guitar with a piezo pickup, plugged into an audio interface.
 
@@ -18,7 +18,7 @@ The app and plugin are currently named `vguitar`. The same code builds as:
 - The body resonances are starting values. They have not been measured from a
   real guitar or fine-tuned by ear yet.
 - The whistle has been tested with made-up plucked notes, not yet with a real
-  guitar. It is not MIDI, and MIDI support has not been started.
+  guitar. MIDI support has not been started.
 
 ## How the sound works
 
@@ -42,19 +42,21 @@ sounds bright and slightly plasticky. The amp works against that in four steps:
 textbook-style values, not measurements of a real guitar, and this is not a
 model of any specific amp.
 
-### Whistle (`dsp/src/follow.rs`, `dsp/src/whistle.rs`)
+### Whistle (`dsp/src/whistle.rs`)
 
-A soft tin whistle that plays along an octave above single notes. No MIDI and no
-samples; it is off by default.
+A soft, whistle-like glow an octave above the guitar, made out of the guitar's
+own sound. There is no note detection, no MIDI and no samples, so nothing can
+trigger late or play a wrong note. It is off by default.
 
-- **Hearing the note:** a steady note repeats itself. The code slides a copy of
-  the last few hundredths of a second over itself, about every 2.7 ms, and looks
-  for the smallest shift where the two line up. That shift is one cycle of the
-  string.
-- **Chords:** several notes at once don't line up cleanly, so the whistle fades
-  out. It only plays single notes.
-- **Tone:** five pure tones, breath noise tuned to the note, a short puff where a
-  note starts, and a trace of vibrato on held notes. It follows how hard you pick.
+- **Split:** 54 narrow bands, one per semitone, from low E up. What each band
+  hears is close to one pure tone.
+- **Octave:** each band's tone is turned into a rotating point, and squaring it
+  doubles how fast it spins. Each band's pitch error is measured and corrected,
+  so that neighbouring bands add up cleanly.
+- **Purity:** a band is held back when there is sound an octave, a twelfth or two
+  octaves below it, because that sound has overtones there.
+- **Feel:** the pick is softened into a short swell, and breath noise is laid over
+  each tone. Bends, vibrato, chords and fading strings carry straight over.
 - **Blend** is how loud it is. The low half of the knob has the finest control.
 
 ### Chorus (`dsp/src/chorus.rs`)

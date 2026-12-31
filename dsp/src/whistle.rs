@@ -1,76 +1,131 @@
-//! A quiet tin whistle that plays along with single notes, an octave up.
+//! A quiet, whistle-like glow made out of the guitar's own sound.
 //!
-//! It is built from pure tones, one at the note's pitch and a few quiet ones
-//! above it, plus breath: noise that the pipe itself tunes, with a short puff
-//! ("chiff") where a note starts. It follows how hard you play, and goes quiet
-//! when it hears a chord.
+//! Nothing here decides which note is playing, so there is nothing to trigger
+//! late or get wrong. The guitar is split into narrow bands, one per semitone.
+//! What each band hears is close to one pure tone, and it is turned an octave
+//! up by doubling how fast it spins. Then three things make it less like a
+//! plucked string: overtones are held back, the pick is softened into a swell,
+//! and a little breath is mixed in, which lands on the pitch by itself.
+//!
+//! Bends, vibrato, slides, chords and fading strings all carry straight over.
 
 use crate::filter::Biquad;
-use crate::follow::Follower;
 use crate::{Glide, Settings};
 use std::f32::consts::TAU;
 
-const TONES: [f32; 5] = [1.0, 0.32, 0.07, 0.05, 0.01];
-/// Steady breath, and the extra puff that starts a note.
-const AIR: f32 = 0.12;
-const CHIFF: f32 = 0.5;
-/// How sharply the pipe tunes the breath.
-const FOCUS: f32 = 4.0;
-/// A note starts this many octaves flat and rises into place.
-const SCOOP: f32 = 0.02;
-/// Vibrato depth in octaves, about two cents. Only comes in on held notes.
-const VIBRATO: f32 = 0.002;
+/// Lowest band, just under the low E string.
+const LOWEST: f32 = 77.78;
+const BANDS: usize = 54;
+/// How strongly a band is held back by sound an octave, a twelfth and two
+/// octaves below it. That sound would have overtones here.
+const HOLD_BACK: f32 = 1.6;
+/// The bands run at about this rate. Nothing in here is above 3.5 kHz, so
+/// running them more often would only cost power.
+const RATE: f32 = 12_000.0;
+const BREATH: f32 = 0.22;
+/// Far below hearing. Keeps the numbers from shrinking so far that the
+/// processor slows down.
+const TINY: f32 = 1e-12;
 /// Blend is squared, so the quiet part of the knob has the finest control.
-const LOUDEST: f32 = 0.8;
+const LOUDEST: f32 = 1.6;
+
+#[derive(Clone, Copy, Default)]
+struct C {
+    re: f32,
+    im: f32,
+}
+
+impl C {
+    fn times(self, o: C) -> C {
+        C { re: self.re * o.re - self.im * o.im, im: self.re * o.im + self.im * o.re }
+    }
+    fn conj(self) -> C {
+        C { re: self.re, im: -self.im }
+    }
+    fn size2(self) -> f32 {
+        self.re * self.re + self.im * self.im
+    }
+}
+
+/// Two identical resonators in a row, tuned to one semitone.
+#[derive(Clone, Copy, Default)]
+struct Band {
+    spin: C,
+    keep: f32,
+    /// Turns the pitch error, in radians per sample, into bandwidths.
+    per_width: f32,
+    /// And into semitones.
+    per_step: f32,
+    tilt: f32,
+    a: C,
+    b: C,
+    size: f32,
+    level: f32,
+}
 
 pub struct Whistle {
-    sr: f32,
-    follower: Follower,
-    // Rises fast and falls slowly, to track how loud the string is.
-    loud: f32,
+    every: usize,
+    count: usize,
+    before: [Biquad; 2],
+    after: [Biquad; 2],
+    // The last two results, to draw a line between.
+    from: f32,
+    to: f32,
+    bands: [Band; BANDS],
     up: f32,
     down: f32,
-    swell_in: f32,
-    fade_out: f32,
-    swell: [f32; 2],
-    // In octaves, so slides sound even.
-    pitch: Glide,
-    singing: bool,
-    phase: f32,
+    follow: f32,
+    loud: f32,
     seed: u32,
-    // The pipe tunes breath around its own pitch and around its third tone.
-    breath: [Biquad; 2],
-    since: usize,
-    puff: f32,
-    held: f32,
-    wave: f32,
+    breath: [[f32; 2]; 2],
+    breath_k: f32,
+    breath_gain: f32,
     on: Glide,
     blend: Glide,
 }
 
 impl Whistle {
-    pub fn new(sr: f32, s: &Settings) -> Self {
+    pub fn new(full: f32, s: &Settings) -> Self {
+        let every = ((full / RATE).round() as usize).max(1);
+        let sr = full / every as f32;
+        let (mut before, mut after) = ([Biquad::default(); 2], [Biquad::default(); 2]);
+        for (n, q) in [0.54, 1.31].into_iter().enumerate() {
+            before[n].low_pass(2800.0, q, full);
+            after[n].low_pass(4000.0, q, full);
+        }
         let coef = |ms: f32| 1.0 - (-1000.0 / (ms * sr)).exp();
+        let mut bands = [Band::default(); BANDS];
+        for (n, b) in bands.iter_mut().enumerate() {
+            let hz = LOWEST * (n as f32 / 12.0).exp2();
+            // Low bands are narrower, to keep low notes apart.
+            let width = 4.0 + 0.024 * hz;
+            let (im, re) = (TAU * hz / sr).sin_cos();
+            b.keep = (-TAU * width / sr).exp();
+            b.spin = C { re, im };
+            b.per_width = sr / (TAU * width);
+            b.per_step = sr / (TAU * hz * 0.0578);
+            b.tilt = (300.0 / hz).powf(0.35).min(1.2);
+        }
+        let breath_k = 1.0 - (-TAU * 45.0 / sr).exp();
         Self {
-            sr,
-            follower: Follower::new(sr),
+            every,
+            count: 0,
+            before,
+            after,
+            from: 0.0,
+            to: 0.0,
+            bands,
+            up: coef(22.0),
+            down: coef(110.0),
+            follow: coef(60.0),
             loud: 0.0,
-            up: coef(6.0),
-            down: coef(180.0),
-            swell_in: coef(9.0),
-            fade_out: coef(60.0),
-            swell: [0.0; 2],
-            pitch: Glide::new(220f32.log2(), 7.0, sr),
-            singing: false,
-            phase: 0.0,
             seed: 1,
-            breath: [Biquad::default(); 2],
-            since: 0,
-            puff: 0.0,
-            held: 0.0,
-            wave: 0.0,
-            on: Glide::new(f32::from(u8::from(s.whistle_on)), 30.0, sr),
-            blend: Glide::new(s.whistle_blend, 30.0, sr),
+            breath: [[0.0; 2]; 2],
+            breath_k,
+            // Noise loses level as it is slowed down; bring it back to about 1.
+            breath_gain: 2.4 / breath_k.sqrt(),
+            on: Glide::new(f32::from(u8::from(s.whistle_on)), 30.0, full),
+            blend: Glide::new(s.whistle_blend, 30.0, full),
         }
     }
 
@@ -79,75 +134,87 @@ impl Whistle {
         self.blend.set(s.whistle_blend.clamp(0.0, 1.0));
     }
 
+    fn noise(&mut self, which: usize) -> f32 {
+        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let x = self.seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+        let n = &mut self.breath[which];
+        n[0] += (x - n[0]) * self.breath_k;
+        n[1] += (n[0] - n[1]) * self.breath_k;
+        n[1] * self.breath_gain
+    }
+
     /// Takes the plain guitar and returns only the whistle.
     pub fn process(&mut self, guitar: f32) -> f32 {
         let on = self.on.next();
         let blend = self.blend.next();
         if on < 1e-4 {
-            self.singing = false;
-            self.swell = [0.0; 2];
             return 0.0;
         }
-        let note = self.follower.process(guitar);
-        let size = guitar.abs();
-        self.loud += (size - self.loud) * if size > self.loud { self.up } else { self.down };
+        let x = self.before.iter_mut().fold(guitar + TINY, |x, f| f.process(x));
+        self.count += 1;
+        if self.count >= self.every {
+            self.count = 0;
+            self.from = self.to;
+            self.to = self.sing(x);
+        }
+        let t = self.count as f32 / self.every as f32;
+        let y = self.from + (self.to - self.from) * t;
+        let y = self.after.iter_mut().fold(y + TINY, |y, f| f.process(y));
+        y * blend * blend * LOUDEST * on
+    }
 
-        if let Some(hz) = note {
-            let to = hz.log2();
-            let leap = (to - self.pitch.target).abs() > 0.06;
-            self.pitch.set(to);
-            if leap || !self.singing {
-                self.puff = 1.0;
-                self.held = 0.0;
+    fn sing(&mut self, guitar: f32) -> f32 {
+        // Breath is a slow random wobble. Laid over a tone, it becomes a narrow
+        // hiss around that tone.
+        let air = C { re: 1.0 + BREATH * self.noise(0), im: BREATH * self.noise(1) };
+
+        let keep_awake = (self.seed as f32 / u32::MAX as f32 - 0.5) * TINY;
+        let mut sizes = [0.0f32; BANDS + 24];
+        let mut sum = 0.0;
+        for n in 0..BANDS {
+            let b = &mut self.bands[n];
+            let before = b.b.times(b.spin);
+            let gain = 1.0 - b.keep;
+            let a = b.a.times(b.spin);
+            b.a = C { re: a.re * b.keep + (guitar + keep_awake) * 2.0 * gain, im: a.im * b.keep };
+            b.b = C { re: before.re * b.keep + b.a.re * gain, im: before.im * b.keep + b.a.im * gain };
+            let power = b.b.size2();
+
+            let mut size = TINY;
+            let mut turn = C::default();
+            if power > 1e-12 {
+                // How far the tone is from the middle of the band, from how much
+                // further it turned than the band itself does.
+                let off = b.b.times(before.conj()).im / before.size2().max(1e-14);
+                let share = (1.0 - (off * b.per_step).abs()).max(0.0);
+                // Undo what the two resonators did to a tone that far off, so
+                // that neighbouring bands agree and add up to one clean tone.
+                let step = C { re: 1.0, im: (off * b.per_width).clamp(-1.5, 1.5) };
+                let z = b.b.times(step).times(step);
+                let p = z.size2().max(1e-14);
+                size = p.sqrt() * share + TINY;
+                // Squaring doubles the angle: one octave up.
+                turn = C { re: (z.re * z.re - z.im * z.im) / p, im: 2.0 * z.re * z.im / p };
             }
-            // A note out of silence starts on pitch instead of sliding to it.
-            if !self.singing && self.swell[1] < 0.05 {
-                self.pitch.now = to;
-            }
-        }
-        self.singing = note.is_some();
-        self.puff -= self.puff * 1000.0 / (35.0 * self.sr);
-        self.held += 1.0 / self.sr;
-        // Quiet playing is lifted, so the voice sustains longer than the string.
-        let target = if self.singing { (self.loud * 2.5).min(1.0).powf(0.6) } else { 0.0 };
-        let mut x = target;
-        for s in &mut self.swell {
-            *s += (x - *s) * if x > *s { self.swell_in } else { self.fade_out };
-            x = *s;
-        }
-        self.wave = (self.wave + 5.3 / self.sr).fract();
-        let wobble = (self.wave * TAU).sin() * ((self.held - 0.3) * 2.5).clamp(0.0, 1.0);
-        let hz = (self.pitch.next() + 1.0 + wobble * VIBRATO - self.puff * SCOOP).exp2();
-        self.phase = (self.phase + hz / self.sr).fract();
-        if x * on < 1e-6 {
-            return 0.0;
-        }
+            b.size += (size - b.size) * self.up;
+            sizes[n + 24] = b.size;
 
-        // Each tone follows from the two before it, so only one sine is computed.
-        let (sin, cos) = (self.phase * TAU).sin_cos();
-        let (mut before, mut now) = (0.0, sin);
-        let mut tone = 0.0;
-        for (n, amount) in TONES.iter().enumerate() {
-            // Fade tones out before the top of the range, where they'd fold back.
-            let room = ((0.42 * self.sr - hz * (n + 1) as f32) / 1000.0).clamp(0.0, 1.0);
-            // Playing harder brightens it, like blowing harder.
-            tone += now * room * amount * if n == 0 { 1.0 } else { 0.5 + x };
-            (before, now) = (now, 2.0 * cos * now - before);
+            // Neighbours count too, because a real overtone is never quite in place.
+            let near = |back: usize| {
+                let m = n + 24 - back;
+                sizes[m].max(sizes[m + 1]).max(sizes[m.saturating_sub(1)])
+            };
+            let below = near(12) + 0.7 * near(19) + 0.5 * near(24);
+            let target = b.size * b.size / (b.size + HOLD_BACK * below + 1e-9) + TINY;
+            b.level += (target - b.level) * if target > b.level { self.up } else { self.down };
+            let v = turn.times(air).re;
+            sum += v * b.level * b.tilt;
         }
-
-        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let noise = self.seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
-        if self.since == 0 {
-            self.breath[0].band_pass(hz, FOCUS, self.sr);
-            self.breath[1].band_pass((hz * 3.0).min(9000.0), FOCUS * 0.4, self.sr);
-        }
-        self.since = (self.since + 1) % 256;
-        // Narrow bands let less noise through, more so for low notes. Even that out.
-        let even = (0.05 * self.sr * FOCUS / hz).sqrt().min(6.0);
-        let tuned = self.breath[0].process(noise) * even;
-        let hiss = self.breath[1].process(noise) * even * 0.35;
-        let air = tuned * AIR + (tuned * 0.5 + hiss) * (AIR * 0.5 + CHIFF * self.puff);
-        // A little unsteadiness in the breath also moves the tone.
-        (tone * (1.0 + 0.25 * AIR * tuned.clamp(-1.0, 1.0)) + air) * x * blend * blend * LOUDEST * on * 0.5
+        // Even out loud and quiet playing somewhat, so it hangs on a bit longer
+        // than the string does.
+        let total: f32 = self.bands.iter().map(|b| b.level).sum();
+        self.loud += (total - self.loud) * self.follow;
+        let lift = (0.12 / (self.loud + 0.01)).powf(0.45).min(3.0);
+        sum * lift
     }
 }
