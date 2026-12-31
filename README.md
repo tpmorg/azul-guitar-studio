@@ -1,5 +1,7 @@
 # Azul Guitar Studio
 
+![The Azul Guitar Studio window: a brushed-metal panel with wooden sides, level meters, and knobs for the amp, synth, chorus, delay and reverb](assets/screenshot.png)
+
 An acoustic amp, chorus, delay and reverb for a guitar with a built-in pickup,
 plus a quiet flute-like synth tone driven by the guitar's own sound, written in Rust. It is a small, focused alternative to big amp simulators: one signal
 path, one window, no menus of models. It is built around a nylon or
@@ -166,6 +168,7 @@ will load the wrong values.
 | `src/window.rs` | The window, drawn with egui to look like a 1980 stereo receiver. |
 | `assets/fonts/` | Barlow and Michroma, under the SIL Open Font License. |
 | `assets/icon.icns` | The app icon, drawn for this project. |
+| `assets/screenshot.png` | The picture at the top of this page. |
 | `src/main.rs` | Starts the standalone app. |
 | `truce.toml` | Plugin names and IDs. |
 | `run.sh` | Builds and opens the app. |
