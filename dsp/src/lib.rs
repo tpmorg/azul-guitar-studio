@@ -1,4 +1,4 @@
-//! The sound of vguitar: guitar -> acoustic amp (+ whistle) -> chorus -> delay -> reverb -> output.
+//! The sound of vguitar: guitar -> acoustic amp (+ synth) -> chorus -> delay -> reverb -> output.
 //!
 //! This crate knows nothing about windows, plugins or audio devices. It takes
 //! one mono guitar signal and returns stereo, one sample at a time.
@@ -8,13 +8,13 @@ mod chorus;
 mod delay;
 mod filter;
 mod reverb;
-mod whistle;
+mod synth;
 
 use amp::Amp;
 use chorus::Chorus;
 use delay::Delay;
 use reverb::Reverb;
-use whistle::Whistle;
+use synth::Synth;
 
 /// Every knob, in the units the knob shows. Amounts and mixes are 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,8 +28,9 @@ pub struct Settings {
     pub mid_db: f32,
     pub treble_db: f32,
 
-    pub whistle_on: bool,
-    pub whistle_blend: f32,
+    pub synth_on: bool,
+    pub synth_blend: f32,
+    pub synth_swell: f32,
 
     pub chorus_on: bool,
     pub chorus_hz: f32,
@@ -60,8 +61,9 @@ impl Default for Settings {
             bass_db: 0.0,
             mid_db: 0.0,
             treble_db: 0.0,
-            whistle_on: false,
-            whistle_blend: 0.4,
+            synth_on: false,
+            synth_blend: 0.4,
+            synth_swell: 0.4,
             chorus_on: false,
             chorus_hz: 0.8,
             chorus_depth: 0.5,
@@ -111,7 +113,7 @@ pub struct Engine {
     input: Glide,
     output: Glide,
     amp: Amp,
-    whistle: Whistle,
+    synth: Synth,
     chorus: Chorus,
     delay: Delay,
     reverb: Reverb,
@@ -124,7 +126,7 @@ impl Engine {
             input: Glide::new(db(s.input_db), 20.0, sample_rate),
             output: Glide::new(db(s.output_db), 20.0, sample_rate),
             amp: Amp::new(sample_rate, s),
-            whistle: Whistle::new(sample_rate, s),
+            synth: Synth::new(sample_rate, s),
             chorus: Chorus::new(sample_rate, s),
             delay: Delay::new(sample_rate, s),
             reverb: Reverb::new(sample_rate, s),
@@ -136,7 +138,7 @@ impl Engine {
         self.input.set(db(s.input_db));
         self.output.set(db(s.output_db));
         self.amp.set(s);
-        self.whistle.set(s);
+        self.synth.set(s);
         self.chorus.set(s);
         self.delay.set(s);
         self.reverb.set(s);
@@ -146,7 +148,7 @@ impl Engine {
         // A bad sample from a host would otherwise circulate in the reverb forever.
         let guitar = if guitar.is_finite() { guitar.clamp(-8.0, 8.0) } else { 0.0 };
         let guitar = guitar * self.input.next();
-        let x = self.amp.process(guitar) + self.whistle.process(guitar);
+        let x = self.amp.process(guitar) + self.synth.process(guitar);
         let (l, r) = self.chorus.process(x);
         let (l, r) = self.delay.process(l, r);
         let (l, r) = self.reverb.process(l, r);

@@ -1,13 +1,13 @@
-//! A quiet, whistle-like glow made out of the guitar's own sound.
+//! A soft, flute-like synth tone behind the guitar, driven by the guitar's own
+//! sound the way a synth pedal is.
 //!
-//! Nothing here decides which note is playing, so there is nothing to trigger
-//! late or get wrong. The guitar is split into narrow bands, one per semitone.
-//! What each band hears is close to one pure tone, and it is turned an octave
-//! up by doubling how fast it spins. Then three things make it less like a
-//! plucked string: overtones are held back, the pick is softened into a swell,
-//! and a little breath is mixed in, which lands on the pitch by itself.
+//! Nothing here decides which note is playing, so there is nothing to trigger.
+//! The guitar is split into narrow bands, one per semitone. Each band has its
+//! own pure tone that never stops or restarts: it leans towards what the band
+//! hears, an octave up, and swells and fades with it. When the string goes
+//! quiet or the band only hears noise, the tone holds its pitch and fades.
 //!
-//! Bends, vibrato, slides, chords and fading strings all carry straight over.
+//! Bends, vibrato, slides, chords and ringing strings all carry straight over.
 
 use crate::filter::Biquad;
 use crate::{Glide, Settings};
@@ -22,7 +22,7 @@ const HOLD_BACK: f32 = 1.6;
 /// The bands run at about this rate. Nothing in here is above 3.5 kHz, so
 /// running them more often would only cost power.
 const RATE: f32 = 12_000.0;
-const BREATH: f32 = 0.22;
+const BREATH: f32 = 0.03;
 /// Far below hearing. Keeps the numbers from shrinking so far that the
 /// processor slows down.
 const TINY: f32 = 1e-12;
@@ -59,11 +59,17 @@ struct Band {
     tilt: f32,
     a: C,
     b: C,
+    /// The band's own tone, how far off centre it is, and how well it agrees
+    /// with what the band hears, from 0 (noise) to 1 (a steady note).
+    tone: C,
+    off: f32,
+    agree: f32,
     size: f32,
+    rise: f32,
     level: f32,
 }
 
-pub struct Whistle {
+pub struct Synth {
     every: usize,
     count: usize,
     before: [Biquad; 2],
@@ -72,9 +78,13 @@ pub struct Whistle {
     from: f32,
     to: f32,
     bands: [Band; BANDS],
+    sr: f32,
+    quick: f32,
+    lean: f32,
+    steady: f32,
     up: f32,
     down: f32,
-    follow: f32,
+    ease: [f32; 2],
     loud: f32,
     seed: u32,
     breath: [[f32; 2]; 2],
@@ -84,7 +94,7 @@ pub struct Whistle {
     blend: Glide,
 }
 
-impl Whistle {
+impl Synth {
     pub fn new(full: f32, s: &Settings) -> Self {
         let every = ((full / RATE).round() as usize).max(1);
         let sr = full / every as f32;
@@ -102,12 +112,13 @@ impl Whistle {
             let (im, re) = (TAU * hz / sr).sin_cos();
             b.keep = (-TAU * width / sr).exp();
             b.spin = C { re, im };
+            b.tone.re = 1.0;
             b.per_width = sr / (TAU * width);
             b.per_step = sr / (TAU * hz * 0.0578);
             b.tilt = (300.0 / hz).powf(0.35).min(1.2);
         }
         let breath_k = 1.0 - (-TAU * 45.0 / sr).exp();
-        Self {
+        let mut it = Self {
             every,
             count: 0,
             before,
@@ -115,23 +126,33 @@ impl Whistle {
             from: 0.0,
             to: 0.0,
             bands,
-            up: coef(22.0),
-            down: coef(110.0),
-            follow: coef(60.0),
+            sr,
+            quick: coef(15.0),
+            lean: coef(20.0),
+            steady: coef(35.0),
+            up: 0.0,
+            down: 0.0,
+            ease: [coef(60.0), coef(500.0)],
             loud: 0.0,
             seed: 1,
             breath: [[0.0; 2]; 2],
             breath_k,
             // Noise loses level as it is slowed down; bring it back to about 1.
             breath_gain: 2.4 / breath_k.sqrt(),
-            on: Glide::new(f32::from(u8::from(s.whistle_on)), 30.0, full),
-            blend: Glide::new(s.whistle_blend, 30.0, full),
-        }
+            on: Glide::new(f32::from(u8::from(s.synth_on)), 30.0, full),
+            blend: Glide::new(s.synth_blend, 30.0, full),
+        };
+        it.set(s);
+        it
     }
 
     pub fn set(&mut self, s: &Settings) {
-        self.on.set(f32::from(u8::from(s.whistle_on)));
-        self.blend.set(s.whistle_blend.clamp(0.0, 1.0));
+        self.on.set(f32::from(u8::from(s.synth_on)));
+        self.blend.set(s.synth_blend.clamp(0.0, 1.0));
+        // From about 20 ms to half a second, and a fade about three times that.
+        let ms = 20.0 * 25f32.powf(s.synth_swell.clamp(0.0, 1.0));
+        self.up = 1.0 - (-1000.0 / (ms * self.sr)).exp();
+        self.down = 1.0 - (-1000.0 / ((60.0 + ms * 2.5) * self.sr)).exp();
     }
 
     fn noise(&mut self, which: usize) -> f32 {
@@ -143,7 +164,7 @@ impl Whistle {
         n[1] * self.breath_gain
     }
 
-    /// Takes the plain guitar and returns only the whistle.
+    /// Takes the plain guitar and returns only the synth tone.
     pub fn process(&mut self, guitar: f32) -> f32 {
         let on = self.on.next();
         let blend = self.blend.next();
@@ -181,11 +202,12 @@ impl Whistle {
             let power = b.b.size2();
 
             let mut size = TINY;
-            let mut turn = C::default();
+            let (mut turn, mut off) = (C::default(), 0.0);
             if power > 1e-12 {
                 // How far the tone is from the middle of the band, from how much
                 // further it turned than the band itself does.
-                let off = b.b.times(before.conj()).im / before.size2().max(1e-14);
+                off = b.b.times(before.conj()).im / before.size2().max(1e-14);
+                off = off.clamp(-1.5 / b.per_step, 1.5 / b.per_step);
                 let share = (1.0 - (off * b.per_step).abs()).max(0.0);
                 // Undo what the two resonators did to a tone that far off, so
                 // that neighbouring bands agree and add up to one clean tone.
@@ -196,7 +218,21 @@ impl Whistle {
                 // Squaring doubles the angle: one octave up.
                 turn = C { re: (z.re * z.re - z.im * z.im) / p, im: 2.0 * z.re * z.im / p };
             }
-            b.size += (size - b.size) * self.up;
+            b.size += (size - b.size) * self.quick;
+            // Lean towards what is heard, less so when it is faint next to what
+            // was there a moment ago, so a dying string can't drag the pitch.
+            let sure = (size / (size + b.size)) * 2.0;
+            let sure = (sure * sure).min(1.0);
+            b.off += (off - b.off) * self.lean * sure;
+            let spin = b.spin.times(b.spin).times(C { re: 1.0, im: 2.0 * b.off });
+            let t = b.tone.times(spin);
+            let fit = t.re * turn.re + t.im * turn.im;
+            b.agree += (fit - b.agree) * self.steady;
+            // A tone nobody can hear yet may jump into place.
+            let lean = (self.lean * sure * (1.0 + 10.0 * size / (size + 20.0 * b.level))).min(1.0);
+            let t = C { re: t.re + (turn.re - t.re) * lean, im: t.im + (turn.im - t.im) * lean };
+            let long = t.size2().sqrt().max(0.01);
+            b.tone = C { re: t.re / long, im: t.im / long };
             sizes[n + 24] = b.size;
 
             // Neighbours count too, because a real overtone is never quite in place.
@@ -205,15 +241,18 @@ impl Whistle {
                 sizes[m].max(sizes[m + 1]).max(sizes[m.saturating_sub(1)])
             };
             let below = near(12) + 0.7 * near(19) + 0.5 * near(24);
-            let target = b.size * b.size / (b.size + HOLD_BACK * below + 1e-9) + TINY;
-            b.level += (target - b.level) * if target > b.level { self.up } else { self.down };
-            let v = turn.times(air).re;
-            sum += v * b.level * b.tilt;
+            let target = b.size * b.size / (b.size + HOLD_BACK * below + 1e-9);
+            let target = target * b.agree.max(0.0).powi(2) + TINY;
+            let speed = |from: f32, to: f32| if to > from { self.up } else { self.down };
+            // Twice over, for a rounder swell.
+            b.rise += (target - b.rise) * speed(b.rise, target);
+            b.level += (b.rise - b.level) * speed(b.level, b.rise);
+            sum += b.tone.times(air).re * b.level * b.tilt;
         }
         // Even out loud and quiet playing somewhat, so it hangs on a bit longer
         // than the string does.
         let total: f32 = self.bands.iter().map(|b| b.level).sum();
-        self.loud += (total - self.loud) * self.follow;
+        self.loud += (total - self.loud) * self.ease[usize::from(total < self.loud)];
         let lift = (0.12 / (self.loud + 0.01)).powf(0.45).min(3.0);
         sum * lift
     }

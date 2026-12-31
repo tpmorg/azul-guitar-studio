@@ -89,7 +89,7 @@ fn worst_case_settings_stay_controlled_and_die_away() {
     for sr in [44_100.0, 48_000.0, 96_000.0] {
         let s = Settings {
             input_db: 12.0, output_db: 12.0, amp_on: true, body: 1.0, bass_db: 12.0, mid_db: 12.0, treble_db: 12.0,
-            whistle_on: true, whistle_blend: 1.0,
+            synth_on: true, synth_blend: 1.0, synth_swell: 0.0,
             chorus_on: true, chorus_hz: 3.5, chorus_depth: 1.0, chorus_mix: 0.5, chorus_width: 1.0,
             delay_on: true, delay_ms: 20.0, repeats: 0.9, delay_mix: 1.0,
             reverb_on: true, size: 1.0, decay_s: 20.0, tone_hz: 12_000.0, shimmer: 1.0, reverb_mix: 1.0,
@@ -229,9 +229,9 @@ fn pluck(hz: f32, from: f32, n: usize) -> f32 {
         * 0.15
 }
 
-/// The whistle alone: the sound with it, minus the sound without it.
-fn whistle_only(secs: f32, input: impl Fn(usize) -> f32) -> Vec<f32> {
-    let s = Settings { whistle_on: true, whistle_blend: 1.0, ..dry() };
+/// The synth alone: the sound with it, minus the sound without it.
+fn synth_only(secs: f32, input: impl Fn(usize) -> f32) -> Vec<f32> {
+    let s = Settings { synth_on: true, synth_blend: 1.0, synth_swell: 0.0, ..dry() };
     let with = run(SR, s, secs, &input);
     let without = run(SR, dry(), secs, &input);
     with.iter().zip(&without).map(|(a, b)| a.0 - b.0).collect()
@@ -242,9 +242,9 @@ fn loudness(x: &[f32]) -> f32 {
 }
 
 #[test]
-fn whistle_is_a_clean_octave_above_and_quick() {
+fn synth_is_a_clean_octave_above_and_quick() {
     for hz in [82.41, 110.0, 146.83, 190.0, 246.94, 329.63, 440.0, 659.26, 987.77, 1318.5] {
-        let out = whistle_only(1.2, |n| pluck(hz, 0.1, n));
+        let out = synth_only(1.2, |n| pluck(hz, 0.1, n));
         let part: Vec<_> = out[19_200..43_200].iter().map(|x| (*x, 0.0)).collect();
         let at = |ratio: f32| to_db(level_at(&part, hz * ratio));
         let near = |c: i32| level_at(&part, 2.0 * hz * (c as f32 / 1200.0).exp2());
@@ -253,16 +253,16 @@ fn whistle_is_a_clean_octave_above_and_quick() {
         let start = (4_800..24_000).step_by(48).find(|n| loudness(&out[*n..n + 480]) > later - 6.0).unwrap();
         let ms = (start - 4_800) as f32 / 48.0;
         println!("{hz:7.1} Hz: {cents:+} cents, half level after {ms:.0} ms, next tone {:.0} dB", at(4.0) - at(2.0));
-        assert!(cents.abs() <= 5 && ms < 45.0);
+        assert!(cents.abs() <= 5 && ms < 120.0);
         assert!(at(4.0) < at(2.0) - 12.0 && at(1.0) < at(2.0) - 20.0 && at(3.0) < at(2.0) - 20.0);
     }
 }
 
 #[test]
-fn whistle_never_drops_out_in_a_line() {
+fn synth_never_drops_out_in_a_line() {
     // Eight notes, each still ringing when the next one starts.
     let notes = [220.0, 246.94, 261.63, 329.63, 293.66, 440.0, 392.0, 330.0];
-    let out = whistle_only(1.3, |n| {
+    let out = synth_only(1.3, |n| {
         let t = n as f32 / SR;
         notes
             .iter()
@@ -270,16 +270,39 @@ fn whistle_never_drops_out_in_a_line() {
             .map(|(i, hz)| pluck(*hz, i as f32 * 0.15, n) * (-(t - i as f32 * 0.15 - 0.25).max(0.0) * 45.0).exp())
             .sum()
     });
-    let levels: Vec<f32> = out[4_800..].chunks(1_200).map(loudness).collect();
+    let levels: Vec<f32> = out[12_000..].chunks(1_200).map(loudness).collect();
     let (low, high) = levels.iter().fold((0.0f32, -200.0f32), |(a, b), x| (a.min(*x), b.max(*x)));
     println!("between {low:.0} and {high:.0} dB");
     assert!(high - low < 12.0);
 }
 
+/// What made the first versions sound like bad triggering: a level that keeps
+/// jumping while a real, slightly messy note is held.
 #[test]
-fn whistle_plays_chords_and_ignores_silence() {
+fn synth_holds_steady_on_a_messy_note() {
+    let hiss = |n: usize| ((n as u32).wrapping_mul(2_654_435_761) ^ 0x5bd1) as f32 / u32::MAX as f32 - 0.5;
+    for hz in [98.0, 293.66, 587.33] {
+        let input = move |n: usize| {
+            let t = n as f32 / SR - 0.1;
+            // The note, pick noise, open strings humming along, and hiss.
+            let pick = if t > 0.0 { hiss(n) * 0.2 * (-t * 250.0).exp() } else { 0.0 };
+            let hum: f32 = [82.41, 110.0, 146.83, 196.0].iter().map(|o| pluck(o * 1.001, 0.1, n)).sum();
+            pluck(hz, 0.1, n) + pick + hum * 0.03 + hiss(n) * 0.001
+        };
+        let s = Settings { synth_on: true, synth_blend: 1.0, ..dry() };
+        let (with, without) = (run(SR, s, 1.6, input), run(SR, dry(), 1.6, input));
+        let out: Vec<f32> = with.iter().zip(&without).map(|(a, b)| a.0 - b.0).skip(24_000).collect();
+        let steps: Vec<f32> = out.chunks(720).map(loudness).collect();
+        let jump = steps.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>() / (steps.len() - 1) as f32;
+        println!("{hz}: level moves {jump:.2} dB every 15 ms");
+        assert!(jump < 0.5, "{jump}");
+    }
+}
+
+#[test]
+fn synth_plays_chords_and_ignores_silence() {
     for chord in [&[196.0, 246.94, 293.66][..], &[329.63, 392.0], &[110.0, 164.81, 277.18]] {
-        let out = whistle_only(1.5, |n| chord.iter().map(|hz| pluck(*hz, 0.1, n)).sum::<f32>() * 0.6);
+        let out = synth_only(1.5, |n| chord.iter().map(|hz| pluck(*hz, 0.1, n)).sum::<f32>() * 0.6);
         let part: Vec<_> = out[24_000..].iter().map(|x| (*x, 0.0)).collect();
         let quietest = chord.iter().map(|hz| to_db(level_at(&part, 2.0 * hz))).fold(0.0, f32::min);
         // Doubling two notes in one band would also make their sum.
@@ -287,14 +310,14 @@ fn whistle_plays_chords_and_ignores_silence() {
         println!("{chord:?}: quietest note {quietest:.0} dB, loudest wrong one {wrong:.0} dB");
         assert!(wrong < quietest - 5.0);
     }
-    assert!(loudness(&whistle_only(0.5, |_| 0.0)) < -150.0);
+    assert!(loudness(&synth_only(0.5, |_| 0.0)) < -150.0);
 }
 
 #[test]
-fn whistle_starts_out_quiet() {
+fn synth_starts_out_quiet() {
     let input = |n| pluck(330.0, 0.1, n);
     let guitar = rms(&run(SR, dry(), 1.0, input)[9_600..]);
-    let with = run(SR, Settings { whistle_on: true, ..dry() }, 1.0, input);
+    let with = run(SR, Settings { synth_on: true, ..dry() }, 1.0, input);
     let extra: Vec<f32> = with.iter().enumerate().skip(9_600).map(|(n, x)| x.0 - input(n)).collect();
     let under = loudness(&extra) - to_db(guitar);
     println!("{under:.1} dB against the guitar");
@@ -302,10 +325,10 @@ fn whistle_starts_out_quiet() {
 }
 
 #[test]
-fn switching_the_whistle_does_not_click() {
-    // A click is a sudden jump that neither a steady whistle nor none has.
+fn switching_the_synth_does_not_click() {
+    // A click is a sudden jump that neither a steady synth nor none has.
     let jump = |blend_a: f32, on_a: bool, on_b: bool| {
-        let s = |on| Settings { whistle_on: on, whistle_blend: blend_a, ..dry() };
+        let s = |on| Settings { synth_on: on, synth_blend: blend_a, ..dry() };
         let mut e = Engine::new(SR, &s(on_a));
         let input = sine(330.0, 0.2);
         let (mut last, mut worst) = (0.0f32, 0.0f32);

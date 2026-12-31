@@ -1,7 +1,7 @@
 # azul-guitar-studio
 
 An acoustic amp, chorus, delay and reverb for a guitar with a built-in pickup,
-plus a quiet whistle-like tone made from the guitar's own sound, written in Rust. It is a small, focused alternative to big amp simulators: one signal
+plus a quiet flute-like synth tone driven by the guitar's own sound, written in Rust. It is a small, focused alternative to big amp simulators: one signal
 path, one window, no menus of models. It is built around a nylon or
 acoustic-style guitar with a piezo pickup, plugged into an audio interface.
 
@@ -17,12 +17,12 @@ The app and plugin are currently named `vguitar`. The same code builds as:
 - The CLAP and VST3 plugins build, but have not been loaded in a DAW yet.
 - The body resonances are starting values. They have not been measured from a
   real guitar or fine-tuned by ear yet.
-- The whistle has been tested with made-up plucked notes, not yet with a real
+- The synth has been tested with made-up plucked notes, not yet with a real
   guitar. MIDI support has not been started.
 
 ## How the sound works
 
-    guitar (mono) -> input level -> amp (+ whistle) -> chorus -> delay -> reverb -> output level -> safety limit -> stereo out
+    guitar (mono) -> input level -> amp (+ synth) -> chorus -> delay -> reverb -> output level -> safety limit -> stereo out
 
 Everything runs one sample at a time in 32-bit float, at whatever sample rate
 the device or DAW uses.
@@ -42,22 +42,22 @@ sounds bright and slightly plasticky. The amp works against that in four steps:
 textbook-style values, not measurements of a real guitar, and this is not a
 model of any specific amp.
 
-### Whistle (`dsp/src/whistle.rs`)
+### Synth (`dsp/src/synth.rs`)
 
-A soft, whistle-like glow an octave above the guitar, made out of the guitar's
-own sound. There is no note detection, no MIDI and no samples, so nothing can
-trigger late or play a wrong note. It is off by default.
+A soft, flute-like background tone an octave above the guitar, driven by the
+guitar's own sound the way a synth pedal is. There is no note detection, no MIDI
+and no samples, so there is nothing to trigger. It is off by default.
 
-- **Split:** 54 narrow bands, one per semitone, from low E up. What each band
-  hears is close to one pure tone.
-- **Octave:** each band's tone is turned into a rotating point, and squaring it
-  doubles how fast it spins. Each band's pitch error is measured and corrected,
-  so that neighbouring bands add up cleanly.
+- **Split:** 54 narrow bands, one per semitone, from low E up.
+- **Tone:** each band has its own pure tone that never stops or restarts. It
+  leans towards what the band hears, an octave up. When a string dies away, the
+  tone holds its pitch while it fades, instead of wobbling.
+- **Noise:** the more a band sounds like a steady note, the louder its tone. Pick
+  noise and scrapes mostly don't get through.
 - **Purity:** a band is held back when there is sound an octave, a twelfth or two
   octaves below it, because that sound has overtones there.
-- **Feel:** the pick is softened into a short swell, and breath noise is laid over
-  each tone. Bends, vibrato, chords and fading strings carry straight over.
-- **Blend** is how loud it is. The low half of the knob has the finest control.
+- **Blend** is how loud it is, with the finest control in the low half. **Swell**
+  is how slowly it rises and fades.
 
 ### Chorus (`dsp/src/chorus.rs`)
 
@@ -119,8 +119,9 @@ an original design, not a copy of any product.
 | 12 | Bass | -12 to 12 dB | 0 dB |
 | 13 | Mid | -12 to 12 dB | 0 dB |
 | 14 | Treble | -12 to 12 dB | 0 dB |
-| 50 | Whistle On | on / off | off |
-| 51 | Whistle Blend | 0 to 100 % | 40 % |
+| 50 | Synth On | on / off | off |
+| 51 | Synth Blend | 0 to 100 % | 40 % |
+| 52 | Synth Swell | 0 to 100 % | 40 % |
 | 40 | Chorus On | on / off | off |
 | 41 | Chorus Rate | 0.3 to 3.5 Hz (log) | 0.8 Hz |
 | 42 | Chorus Depth | 0 to 100 % | 50 % |
@@ -213,7 +214,7 @@ In a terminal with the `export` lines above set:
     cargo run --release -p vguitar-dsp --example render -- demo out.wav shimmer
 
 Use a WAV path in place of `demo` to process a recording. The last word is one
-of `clean`, `room`, `hall`, `shimmer`, `chorus` or `whistle`. Use `phrase` in place of `demo` for a
+of `clean`, `room`, `hall`, `shimmer`, `chorus` or `synth`. Use `phrase` in place of `demo` for a
 melody that ends on a chord.
 
 ## Test
