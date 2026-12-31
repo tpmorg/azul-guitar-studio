@@ -41,6 +41,11 @@ pub struct VguitarParams {
     #[param(id = 14, name = "Treble", group = "Amp", range = "linear(-12, 12)", default = 0.0, unit = "dB")]
     pub treble: FloatParam,
 
+    #[param(id = 50, name = "Whistle On", group = "Whistle", default = false)]
+    pub whistle_on: BoolParam,
+    #[param(id = 51, name = "Whistle Blend", group = "Whistle", range = "linear(0, 1)", default = 0.4, unit = "%")]
+    pub whistle_blend: FloatParam,
+
     #[param(id = 40, name = "Chorus On", group = "Chorus", default = false)]
     pub chorus_on: BoolParam,
     #[param(id = 41, name = "Chorus Rate", group = "Chorus", range = "log(0.3, 3.5)", default = 0.8, unit = "Hz", format = "slow_hz")]
@@ -98,6 +103,8 @@ impl VguitarParams {
             bass_db: v(&self.bass),
             mid_db: v(&self.mid),
             treble_db: v(&self.treble),
+            whistle_on: self.whistle_on.value(),
+            whistle_blend: v(&self.whistle_blend),
             chorus_on: self.chorus_on.value(),
             chorus_hz: v(&self.chorus_rate),
             chorus_depth: v(&self.chorus_depth),
@@ -258,6 +265,7 @@ mod tests {
             let _ = driver!(Plugin)
                 .duration(Duration::from_millis(500))
                 .input(InputSource::Constant(0.3))
+                .set_param(P::WhistleOn, 1.0)
                 .run();
         });
     }
@@ -270,6 +278,7 @@ mod tests {
     fn picture() {
         truce_test::screenshot!(Plugin, "target/window.png")
             .set_param(P::ChorusOn, 1.0)
+            .set_param(P::WhistleOn, 1.0)
             .set_param(P::DelayOn, 0.0)
             .run();
     }

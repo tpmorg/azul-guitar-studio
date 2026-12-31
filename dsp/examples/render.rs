@@ -1,8 +1,8 @@
 //! Play a WAV through the sound code:
-//! cargo run --release -p vguitar-dsp --example render -- in.wav out.wav [clean|room|hall|shimmer|chorus|flute|flute-loud|whistle|pipes|quena|voice]
+//! cargo run --release -p vguitar-dsp --example render -- in.wav out.wav [clean|room|hall|shimmer|chorus|whistle]
 //! With `demo` as the input it makes its own plucked notes, with `phrase` a melody and a chord.
 
-use vguitar_dsp::{Engine, Settings, Voice};
+use vguitar_dsp::{Engine, Settings};
 
 /// A rough plucked string, only good enough to hear the effects working.
 fn demo() -> (Vec<f32>, u32) {
@@ -74,7 +74,7 @@ fn phrase() -> (Vec<f32>, u32) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, output, rest @ ..] = &args[..] else {
-        eprintln!("usage: render <in.wav|demo|phrase> <out.wav> [clean|room|hall|shimmer|chorus|flute|flute-loud|whistle|pipes|quena|voice]");
+        eprintln!("usage: render <in.wav|demo|phrase> <out.wav> [clean|room|hall|shimmer|chorus|whistle]");
         std::process::exit(2);
     };
     let (guitar, sr) = if input == "demo" {
@@ -99,12 +99,7 @@ fn main() {
         "room" => Settings { delay_on: false, size: 0.1, decay_s: 1.2, reverb_mix: 0.2, ..d },
         "shimmer" => Settings { size: 1.0, decay_s: 8.0, shimmer: 0.6, reverb_mix: 0.5, ..d },
         "chorus" => Settings { chorus_on: true, delay_on: false, size: 0.4, decay_s: 1.8, reverb_mix: 0.15, ..d },
-        "flute" => Settings { synth_on: true, ..d },
-        "voice" => Settings { synth_on: true, delay_on: false, reverb_on: false, amp_on: false, ..d },
-        "flute-loud" => Settings { synth_on: true, synth_level: 0.45, ..d },
-        "whistle" => Settings { synth_on: true, synth_voice: Voice::Whistle, synth_level: 0.35, ..d },
-        "pipes" => Settings { synth_on: true, synth_voice: Voice::Pipes, synth_level: 0.35, ..d },
-        "quena" => Settings { synth_on: true, synth_voice: Voice::Quena, synth_level: 0.35, ..d },
+        "whistle" => Settings { whistle_on: true, ..d },
         _ => d,
     };
     let mut e = Engine::new(sr as f32, &s);

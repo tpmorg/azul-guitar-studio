@@ -20,7 +20,7 @@ use truce_params::Params;
 
 type Ctx = PluginContext<VguitarParams>;
 
-pub const SIZE: (u32, u32) = (980, 428);
+pub const SIZE: (u32, u32) = (1148, 428);
 pub const TEXT_FONT: &[u8] = include_bytes!("../assets/fonts/Barlow-Medium.ttf");
 const WIDE_FONT: &[u8] = include_bytes!("../assets/fonts/Michroma-Regular.ttf");
 
@@ -261,7 +261,8 @@ fn set(ctx: &Ctx, id: P, value: f64) {
 
 struct Knob(P, &'static str);
 
-fn section(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2, name: &str, on_id: P, knobs: &[Knob]) {
+#[allow(clippy::too_many_arguments)]
+fn section(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2, name: &str, on_id: P, apart: f32, knobs: &[Knob]) {
     let on = ctx.get_param(on_id) > 0.5;
     let font = wide(ui.ctx(), 11.0);
     ui.painter().text(at, Align2::LEFT_TOP, name, font, INK);
@@ -272,7 +273,7 @@ fn section(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2, name: &str, 
     }
     text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, if on { "ON" } else { "OFF" }, 11.0, INK_SOFT);
     for (n, Knob(id, label)) in knobs.iter().enumerate() {
-        let c = at + vec2(110.0 + n as f32 * 82.0, 46.0);
+        let c = at + vec2(110.0 + n as f32 * apart, 46.0);
         let full = format!("{name} {label}");
         knob(ui, ctx, touched, c, 25.0, *id, label, &full, on);
     }
@@ -324,7 +325,7 @@ fn display(ui: &Ui, ctx: &Ctx, touched: &Touched, r: Rect) {
     p.rect_filled(r, 2.0, GLASS);
 
     let left = r.left() + 34.0;
-    let bars = 330.0;
+    let bars = 440.0;
     for (n, (id, name)) in [(P::MeterIn, "IN"), (P::MeterLeft, "L"), (P::MeterRight, "R")].into_iter().enumerate() {
         let gap = if n == 0 { 0.0 } else { 14.0 };
         let y = r.top() + 13.0 + n as f32 * 16.0 + gap;
@@ -373,31 +374,33 @@ pub fn draw(ui: &mut Ui, ctx: &Ctx) {
     }
 
     // Everything with a knob comes before the display, which shows its value.
-    knob(ui, ctx, &mut touched, at(778.0, 52.0), 25.0, P::Input, "INPUT", "Input level", true);
-    knob(ui, ctx, &mut touched, at(884.0, 52.0), 36.0, P::Output, "VOLUME", "Volume", true);
+    knob(ui, ctx, &mut touched, at(946.0, 52.0), 25.0, P::Input, "INPUT", "Input level", true);
+    knob(ui, ctx, &mut touched, at(1052.0, 52.0), 36.0, P::Output, "VOLUME", "Volume", true);
 
-    groove(ui.painter(), at(36.0, 136.0), at(944.0, 136.0));
-    section(ui, ctx, &mut touched, at(42.0, 150.0), "AMP", P::AmpOn, &[
+    groove(ui.painter(), at(36.0, 136.0), at(1112.0, 136.0));
+    section(ui, ctx, &mut touched, at(42.0, 150.0), "AMP", P::AmpOn, 82.0, &[
         Knob(P::Body, "BODY"),
         Knob(P::Bass, "BASS"),
         Knob(P::Mid, "MID"),
         Knob(P::Treble, "TREBLE"),
     ]);
-    groove(ui.painter(), at(489.0, 148.0), at(489.0, 262.0));
-    section(ui, ctx, &mut touched, at(510.0, 150.0), "CHORUS", P::ChorusOn, &[
+    groove(ui.painter(), at(479.0, 148.0), at(479.0, 262.0));
+    section(ui, ctx, &mut touched, at(498.0, 150.0), "WHISTLE", P::WhistleOn, 82.0, &[Knob(P::WhistleBlend, "BLEND")]);
+    groove(ui.painter(), at(659.0, 148.0), at(659.0, 262.0));
+    section(ui, ctx, &mut touched, at(678.0, 150.0), "CHORUS", P::ChorusOn, 82.0, &[
         Knob(P::ChorusRate, "RATE"),
         Knob(P::ChorusDepth, "DEPTH"),
         Knob(P::ChorusMix, "MIX"),
         Knob(P::ChorusWidth, "WIDTH"),
     ]);
-    groove(ui.painter(), at(36.0, 274.0), at(944.0, 274.0));
-    section(ui, ctx, &mut touched, at(42.0, 288.0), "DELAY", P::DelayOn, &[
+    groove(ui.painter(), at(36.0, 274.0), at(1112.0, 274.0));
+    section(ui, ctx, &mut touched, at(42.0, 288.0), "DELAY", P::DelayOn, 112.0, &[
         Knob(P::Time, "TIME"),
         Knob(P::Repeats, "REPEATS"),
         Knob(P::DelayMix, "MIX"),
     ]);
-    groove(ui.painter(), at(407.0, 286.0), at(407.0, 400.0));
-    section(ui, ctx, &mut touched, at(428.0, 288.0), "REVERB", P::ReverbOn, &[
+    groove(ui.painter(), at(454.0, 286.0), at(454.0, 400.0));
+    section(ui, ctx, &mut touched, at(473.0, 288.0), "REVERB", P::ReverbOn, 112.0, &[
         Knob(P::Size, "SIZE"),
         Knob(P::Decay, "DECAY"),
         Knob(P::Tone, "TONE"),
@@ -405,7 +408,7 @@ pub fn draw(ui: &mut Ui, ctx: &Ctx) {
         Knob(P::ReverbMix, "MIX"),
     ]);
 
-    display(ui, ctx, &touched, Rect::from_min_max(at(178.0, 18.0), at(714.0, 114.0)));
+    display(ui, ctx, &touched, Rect::from_min_max(at(178.0, 18.0), at(882.0, 114.0)));
     // The meters move on their own, so keep drawing.
     ui.ctx().request_repaint();
 }

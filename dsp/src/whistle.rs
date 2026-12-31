@@ -1,66 +1,29 @@
-//! A soft synth voice that sings along with single notes, behind the guitar.
+//! A quiet tin whistle that plays along with single notes, an octave up.
 //!
 //! It is built from pure tones, one at the note's pitch and a few quiet ones
-//! above it, plus breath: noise that the pipe itself tunes. Which tones, how
-//! much breath and how a note starts is what tells one pipe from another. It
-//! follows how hard you play, and goes quiet when it hears a chord.
+//! above it, plus breath: noise that the pipe itself tunes, with a short puff
+//! ("chiff") where a note starts. It follows how hard you play, and goes quiet
+//! when it hears a chord.
 
 use crate::filter::Biquad;
 use crate::follow::Follower;
 use crate::{Glide, Settings};
 use std::f32::consts::TAU;
 
-/// Which pipe is singing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Voice {
-    Flute,
-    /// Bright, clean and an octave above the guitar.
-    Whistle,
-    /// Andean pan pipes. Closed at the end, so only the odd tones sound.
-    Pipes,
-    /// Andean notched flute: reedier, with a wide slow vibrato.
-    Quena,
-}
+const TONES: [f32; 5] = [1.0, 0.32, 0.07, 0.05, 0.01];
+/// Steady breath, and the extra puff that starts a note.
+const AIR: f32 = 0.12;
+const CHIFF: f32 = 0.5;
+/// How sharply the pipe tunes the breath.
+const FOCUS: f32 = 4.0;
+/// A note starts this many octaves flat and rises into place.
+const SCOOP: f32 = 0.02;
+/// Vibrato depth in octaves, about two cents. Only comes in on held notes.
+const VIBRATO: f32 = 0.002;
+/// Blend is squared, so the quiet part of the knob has the finest control.
+const LOUDEST: f32 = 0.8;
 
-struct Pipe {
-    tones: [f32; 6],
-    octave: f32,
-    /// Steady breath, and the extra puff ("chiff") that starts a note.
-    air: f32,
-    chiff: f32,
-    /// How sharply the pipe tunes the breath.
-    focus: f32,
-    swell_ms: f32,
-    /// Starts this many octaves flat and rises into the note.
-    scoop: f32,
-    /// Depth in octaves. Only comes in on held notes.
-    vibrato: f32,
-}
-
-impl Voice {
-    fn pipe(self) -> Pipe {
-        match self {
-            Voice::Flute => Pipe {
-                tones: [1.0, 0.2, 0.09, 0.025, 0.0, 0.0],
-                octave: 0.0, air: 0.1, chiff: 0.1, focus: 1.5, swell_ms: 28.0, scoop: 0.0, vibrato: 0.0,
-            },
-            Voice::Whistle => Pipe {
-                tones: [1.0, 0.32, 0.07, 0.05, 0.01, 0.0],
-                octave: 1.0, air: 0.12, chiff: 0.5, focus: 4.0, swell_ms: 9.0, scoop: 0.02, vibrato: 0.002,
-            },
-            Voice::Pipes => Pipe {
-                tones: [1.0, 0.03, 0.2, 0.01, 0.06, 0.0],
-                octave: 0.0, air: 0.55, chiff: 1.8, focus: 5.0, swell_ms: 14.0, scoop: 0.035, vibrato: 0.0015,
-            },
-            Voice::Quena => Pipe {
-                tones: [1.0, 0.5, 0.28, 0.12, 0.06, 0.03],
-                octave: 0.0, air: 0.3, chiff: 0.8, focus: 3.0, swell_ms: 20.0, scoop: 0.05, vibrato: 0.007,
-            },
-        }
-    }
-}
-
-pub struct Synth {
+pub struct Whistle {
     sr: f32,
     follower: Follower,
     // Rises fast and falls slowly, to track how loud the string is.
@@ -78,25 +41,23 @@ pub struct Synth {
     // The pipe tunes breath around its own pitch and around its third tone.
     breath: [Biquad; 2],
     since: usize,
-    pipe: Pipe,
     puff: f32,
     held: f32,
     wave: f32,
     on: Glide,
-    level: Glide,
+    blend: Glide,
 }
 
-impl Synth {
+impl Whistle {
     pub fn new(sr: f32, s: &Settings) -> Self {
         let coef = |ms: f32| 1.0 - (-1000.0 / (ms * sr)).exp();
-        let pipe = s.synth_voice.pipe();
         Self {
             sr,
             follower: Follower::new(sr),
             loud: 0.0,
             up: coef(6.0),
             down: coef(180.0),
-            swell_in: coef(pipe.swell_ms),
+            swell_in: coef(9.0),
             fade_out: coef(60.0),
             swell: [0.0; 2],
             pitch: Glide::new(220f32.log2(), 7.0, sr),
@@ -105,26 +66,28 @@ impl Synth {
             seed: 1,
             breath: [Biquad::default(); 2],
             since: 0,
-            pipe,
             puff: 0.0,
             held: 0.0,
             wave: 0.0,
-            on: Glide::new(f32::from(u8::from(s.synth_on)), 30.0, sr),
-            level: Glide::new(s.synth_level, 30.0, sr),
+            on: Glide::new(f32::from(u8::from(s.whistle_on)), 30.0, sr),
+            blend: Glide::new(s.whistle_blend, 30.0, sr),
         }
     }
 
     pub fn set(&mut self, s: &Settings) {
-        self.on.set(f32::from(u8::from(s.synth_on)));
-        self.level.set(s.synth_level.clamp(0.0, 1.0));
-        self.pipe = s.synth_voice.pipe();
-        self.swell_in = 1.0 - (-1000.0 / (self.pipe.swell_ms * self.sr)).exp();
+        self.on.set(f32::from(u8::from(s.whistle_on)));
+        self.blend.set(s.whistle_blend.clamp(0.0, 1.0));
     }
 
-    /// Takes the plain guitar and returns only the synth.
+    /// Takes the plain guitar and returns only the whistle.
     pub fn process(&mut self, guitar: f32) -> f32 {
         let on = self.on.next();
-        let level = self.level.next();
+        let blend = self.blend.next();
+        if on < 1e-4 {
+            self.singing = false;
+            self.swell = [0.0; 2];
+            return 0.0;
+        }
         let note = self.follower.process(guitar);
         let size = guitar.abs();
         self.loud += (size - self.loud) * if size > self.loud { self.up } else { self.down };
@@ -152,10 +115,9 @@ impl Synth {
             *s += (x - *s) * if x > *s { self.swell_in } else { self.fade_out };
             x = *s;
         }
-        let p = &self.pipe;
         self.wave = (self.wave + 5.3 / self.sr).fract();
         let wobble = (self.wave * TAU).sin() * ((self.held - 0.3) * 2.5).clamp(0.0, 1.0);
-        let hz = (self.pitch.next() + p.octave + wobble * p.vibrato - self.puff * p.scoop).exp2();
+        let hz = (self.pitch.next() + 1.0 + wobble * VIBRATO - self.puff * SCOOP).exp2();
         self.phase = (self.phase + hz / self.sr).fract();
         if x * on < 1e-6 {
             return 0.0;
@@ -165,7 +127,7 @@ impl Synth {
         let (sin, cos) = (self.phase * TAU).sin_cos();
         let (mut before, mut now) = (0.0, sin);
         let mut tone = 0.0;
-        for (n, amount) in p.tones.iter().enumerate() {
+        for (n, amount) in TONES.iter().enumerate() {
             // Fade tones out before the top of the range, where they'd fold back.
             let room = ((0.42 * self.sr - hz * (n + 1) as f32) / 1000.0).clamp(0.0, 1.0);
             // Playing harder brightens it, like blowing harder.
@@ -176,16 +138,16 @@ impl Synth {
         self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let noise = self.seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
         if self.since == 0 {
-            self.breath[0].band_pass(hz, p.focus, self.sr);
-            self.breath[1].band_pass((hz * 3.0).min(9000.0), p.focus * 0.4, self.sr);
+            self.breath[0].band_pass(hz, FOCUS, self.sr);
+            self.breath[1].band_pass((hz * 3.0).min(9000.0), FOCUS * 0.4, self.sr);
         }
         self.since = (self.since + 1) % 256;
         // Narrow bands let less noise through, more so for low notes. Even that out.
-        let even = (0.05 * self.sr * p.focus / hz).sqrt().min(6.0);
+        let even = (0.05 * self.sr * FOCUS / hz).sqrt().min(6.0);
         let tuned = self.breath[0].process(noise) * even;
         let hiss = self.breath[1].process(noise) * even * 0.35;
-        let air = tuned * p.air + (tuned * 0.5 + hiss) * (p.air * 0.5 + p.chiff * self.puff);
+        let air = tuned * AIR + (tuned * 0.5 + hiss) * (AIR * 0.5 + CHIFF * self.puff);
         // A little unsteadiness in the breath also moves the tone.
-        (tone * (1.0 + 0.25 * p.air * tuned.clamp(-1.0, 1.0)) + air) * x * level * on * 0.5
+        (tone * (1.0 + 0.25 * AIR * tuned.clamp(-1.0, 1.0)) + air) * x * blend * blend * LOUDEST * on * 0.5
     }
 }

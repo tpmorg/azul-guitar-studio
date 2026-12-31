@@ -1,7 +1,7 @@
 # azul-guitar-studio
 
-An acoustic amp, chorus, delay and reverb for a guitar with a built-in pickup, written
-in Rust. It is a small, focused alternative to big amp simulators: one signal
+An acoustic amp, chorus, delay and reverb for a guitar with a built-in pickup,
+plus a quiet tin whistle that follows single notes, written in Rust. It is a small, focused alternative to big amp simulators: one signal
 path, one window, no menus of models. It is built around a nylon or
 acoustic-style guitar with a piezo pickup, plugged into an audio interface.
 
@@ -17,11 +17,12 @@ The app and plugin are currently named `vguitar`. The same code builds as:
 - The CLAP and VST3 plugins build, but have not been loaded in a DAW yet.
 - The body resonances are starting values. They have not been measured from a
   real guitar or fine-tuned by ear yet.
-- MIDI support has not been started.
+- The whistle has been tested with made-up plucked notes, not yet with a real
+  guitar. It is not MIDI, and MIDI support has not been started.
 
 ## How the sound works
 
-    guitar (mono) -> input level -> amp -> chorus -> delay -> reverb -> output level -> safety limit -> stereo out
+    guitar (mono) -> input level -> amp (+ whistle) -> chorus -> delay -> reverb -> output level -> safety limit -> stereo out
 
 Everything runs one sample at a time in 32-bit float, at whatever sample rate
 the device or DAW uses.
@@ -40,6 +41,21 @@ sounds bright and slightly plasticky. The amp works against that in four steps:
 **Body** controls steps 2 and 3 together. The resonances are typical
 textbook-style values, not measurements of a real guitar, and this is not a
 model of any specific amp.
+
+### Whistle (`dsp/src/follow.rs`, `dsp/src/whistle.rs`)
+
+A soft tin whistle that plays along an octave above single notes. No MIDI and no
+samples; it is off by default.
+
+- **Hearing the note:** a steady note repeats itself. The code slides a copy of
+  the last few hundredths of a second over itself, about every 2.7 ms, and looks
+  for the smallest shift where the two line up. That shift is one cycle of the
+  string.
+- **Chords:** several notes at once don't line up cleanly, so the whistle fades
+  out. It only plays single notes.
+- **Tone:** five pure tones, breath noise tuned to the note, a short puff where a
+  note starts, and a trace of vibrato on held notes. It follows how hard you pick.
+- **Blend** is how loud it is. The low half of the knob has the finest control.
 
 ### Chorus (`dsp/src/chorus.rs`)
 
@@ -101,6 +117,8 @@ an original design, not a copy of any product.
 | 12 | Bass | -12 to 12 dB | 0 dB |
 | 13 | Mid | -12 to 12 dB | 0 dB |
 | 14 | Treble | -12 to 12 dB | 0 dB |
+| 50 | Whistle On | on / off | off |
+| 51 | Whistle Blend | 0 to 100 % | 40 % |
 | 40 | Chorus On | on / off | off |
 | 41 | Chorus Rate | 0.3 to 3.5 Hz (log) | 0.8 Hz |
 | 42 | Chorus Depth | 0 to 100 % | 50 % |
@@ -190,7 +208,8 @@ In a terminal with the `export` lines above set:
     cargo run --release -p vguitar-dsp --example render -- demo out.wav shimmer
 
 Use a WAV path in place of `demo` to process a recording. The last word is one
-of `clean`, `room`, `hall`, `shimmer` or `chorus`.
+of `clean`, `room`, `hall`, `shimmer`, `chorus` or `whistle`. Use `phrase` in place of `demo` for a
+melody that ends on a chord.
 
 ## Test
 
