@@ -1,0 +1,9 @@
+[package]
+name = "vguitar-dsp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The sound of vguitar. No plugin toolkit in here, so it can move to another one."
+
+[dev-dependencies]
+hound = "3.5"

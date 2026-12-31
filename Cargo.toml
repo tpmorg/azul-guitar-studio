@@ -1,0 +1,42 @@
+[workspace]
+members = [".", "dsp"]
+
+[package]
+name = "vguitar"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "vguitar-standalone"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[features]
+default = ["clap", "vst3", "standalone"]
+clap = ["dep:truce-clap"]
+vst3 = ["dep:truce-vst3"]
+standalone = ["dep:truce-standalone"]
+shell = ["truce/shell"]
+# Fails a test if the audio callback ever allocates memory.
+rt-paranoid = ["truce/rt-paranoid"]
+
+[dependencies]
+vguitar-dsp = { path = "dsp" }
+truce = "7.0"
+truce-core = "7.0"
+truce-egui = "7.0"
+truce-font = "7.0"
+egui = "0.37"
+truce-clap = { version = "7.0", optional = true }
+truce-vst3 = { version = "7.0", optional = true }
+truce-standalone = { version = "7.0", features = ["gui", "playback"], optional = true }
+
+[dev-dependencies]
+truce-test = "7.0"
+
+[profile.shell]
+inherits = "release"

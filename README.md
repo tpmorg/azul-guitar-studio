@@ -1,0 +1,192 @@
+# azul-guitar-studio
+
+An acoustic amp, delay and reverb for a guitar with a built-in pickup, written
+in Rust. It is a small, focused alternative to big amp simulators: one signal
+path, one window, no menus of models. It is built around a nylon or
+acoustic-style guitar with a piezo pickup, plugged into an audio interface.
+
+The app and plugin are currently named `vguitar`. The same code builds as:
+
+- a standalone Mac app
+- a CLAP plugin and a VST3 plugin
+
+## Status and limits
+
+- The standalone app has been played live on an Apple silicon Mac (macOS 14)
+  with a Focusrite Scarlett 4i4 3rd Gen. It has not been run on other systems.
+- The CLAP and VST3 plugins build, but have not been loaded in a DAW yet.
+- The body resonances are starting values. They have not been measured from a
+  real guitar or fine-tuned by ear yet.
+- MIDI support has not been started.
+
+## How the sound works
+
+    guitar (mono) -> input level -> amp -> delay -> reverb -> output level -> safety limit -> stereo out
+
+Everything runs one sample at a time in 32-bit float, at whatever sample rate
+the device or DAW uses.
+
+### Amp (`dsp/src/amp.rs`)
+
+A pickup under the saddle hears the strings but not the wooden body, so it
+sounds bright and slightly plasticky. The amp works against that in four steps:
+
+1. A high-pass filter at 55 Hz removes rumble.
+2. A wide cut centred on 2.3 kHz, up to 7 dB, reduces the "quack".
+3. Twelve band-pass resonators from 102 Hz to 2.9 kHz run in parallel and are
+   added to the signal, imitating the air and top of an acoustic guitar.
+4. Bass (160 Hz shelf), mid (750 Hz peak) and treble (3.5 kHz shelf), +/-12 dB.
+
+**Body** controls steps 2 and 3 together. The resonances are typical
+textbook-style values, not measurements of a real guitar, and this is not a
+model of any specific amp.
+
+### Delay (`dsp/src/delay.rs`)
+
+One delay line per side, 20 to 1200 ms. Each repeat passes through a 3.8 kHz
+low-pass filter, so it gets darker like a tape or analog pedal. The right side
+runs 11 ms later than the left for width. The line can be read between samples,
+so changing the time glides instead of jumping. Switching the delay off stops
+feeding it, and the last echoes ring out. The reverb does the same.
+
+### Reverb (`dsp/src/reverb.rs`)
+
+A feedback delay network, in the spirit of large ambient reverb pedals. It is
+an original design, not a copy of any product.
+
+- **Diffusion:** four all-pass filters per side smear the sound first.
+- **Tank:** eight delay lines (61 to 127 ms at full size) feed each other
+  through a Householder matrix, which mixes them without adding energy.
+- **Decay:** each line's gain is worked out from its length so the tail falls
+  60 dB in the time shown on the knob, 0.3 to 20 seconds.
+- **Tone:** a low-pass filter in every line darkens the tail as it fades.
+- **Movement:** the line lengths drift by 0.35 ms at 0.6 Hz, each at a different
+  point in the cycle, so the tail doesn't ring at fixed pitches.
+- **Shimmer:** the tail is raised an octave by two overlapping 90 ms slices
+  played at double speed, then fed back in through `tanh` so it can't run away.
+
+### Safety
+
+- Knob changes are smoothed, so turning them doesn't click.
+- Invalid input samples are replaced with silence; otherwise they would
+  circulate in the reverb forever.
+- The output is untouched up to 0.8, then bends smoothly and never passes 1.0.
+- All memory is allocated before playing starts. A test fails if the audio
+  callback ever allocates, because that can cause dropouts.
+
+## Parameters
+
+| ID | Name | Range | Default |
+| --- | --- | --- | --- |
+| 0 | Input | Input 1, Input 2, Both | Input 1 |
+| 1 | Input Level | -24 to 24 dB | 0 dB |
+| 2 | Output Level | -60 to 12 dB | 0 dB |
+| 10 | Amp On | on / off | on |
+| 11 | Body | 0 to 100 % | 50 % |
+| 12 | Bass | -12 to 12 dB | 0 dB |
+| 13 | Mid | -12 to 12 dB | 0 dB |
+| 14 | Treble | -12 to 12 dB | 0 dB |
+| 20 | Delay On | on / off | on |
+| 21 | Delay Time | 20 to 1200 ms (log) | 380 ms |
+| 22 | Delay Repeats | 0 to 90 % | 30 % |
+| 23 | Delay Mix | 0 to 100 % | 15 % |
+| 30 | Reverb On | on / off | on |
+| 31 | Reverb Size | 0 to 100 % | 70 % |
+| 32 | Reverb Decay | 0.3 to 20 s (log) | 4 s |
+| 33 | Reverb Tone | 1000 to 12000 Hz (log) | 5000 Hz |
+| 34 | Shimmer | 0 to 100 % | 0 % |
+| 35 | Reverb Mix | 0 to 100 % | 30 % |
+
+The IDs are fixed. Never renumber or reuse one, or saved DAW projects and presets
+will load the wrong values.
+
+## How the code is organised
+
+| Path | What it does |
+| --- | --- |
+| `dsp/` | The sound. A separate crate with no dependencies, so it can move to another plugin toolkit. |
+| `dsp/examples/render.rs` | Runs a WAV file, or a built-in demo, through the sound code. |
+| `dsp/tests/sound.rs` | Tests of the sound itself. |
+| `src/lib.rs` | Parameters, and the audio callback that feeds the sound code. |
+| `src/window.rs` | The window, drawn with egui. |
+| `src/main.rs` | Starts the standalone app. |
+| `truce.toml` | Plugin names and IDs. |
+| `run.sh` | Builds and opens the app. |
+| `launch.sh`, `launcher.applescript` | The double-click launcher. |
+
+The app, CLAP and VST3 wrappers come from [truce](https://github.com/truce-audio/truce)
+7.0.
+
+## Set up
+
+You need a Mac, Apple's command line tools (`xcode-select --install`) and
+[rustup](https://rustup.rs). The project keeps its own Rust (1.95 or later) in
+`.toolchain/`, separate from any other Rust on the Mac. Neither `.toolchain/`
+nor `target/` is in git.
+
+From the project folder, once:
+
+    export RUSTUP_HOME="$PWD/.toolchain/rustup" CARGO_HOME="$PWD/.toolchain/cargo"
+    rustup toolchain install stable --profile minimal --no-self-update
+    export PATH="$PWD/target/tools/bin:$(dirname "$(rustup which --toolchain stable cargo)"):$PATH"
+    cargo install cargo-truce --version 7.0.2 --locked --root target/tools
+
+`cargo clean` also removes the build tool; repeat the last line to restore it.
+
+## Build and run
+
+    ./run.sh                    # build and open the app
+    ./run.sh -- --buffer 64     # ask for less lag
+
+The app is left at `target/bundles/vguitar.app`. When opened directly it starts
+with the guitar off, so the laptop's own microphone and speakers don't howl.
+Press Cmd+I to turn it on, and pick the audio devices in the menu bar.
+
+### The launcher
+
+`Play Guitar.app` opens the amp on a Scarlett 4i4 with the guitar already on.
+It isn't in git; make it with:
+
+    osacompile -o "Play Guitar.app" launcher.applescript
+
+Keep it in this folder and use an alias for the Dock or Desktop. Its settings
+are in `launch.sh`. For another interface, change `DEVICE` there. Sound goes to
+outputs 3-4, the 4i4's headphone jack; for speakers on outputs 1-2, change
+`--output-channels`.
+
+### Plugins
+
+In a terminal with the `export` lines above set:
+
+    cargo truce build --clap --vst3       # into target/bundles/
+    cargo truce install --user --clap     # into your user plugin folder
+
+## Try it without a guitar
+
+    cargo run --release -p vguitar-dsp --example render -- demo out.wav shimmer
+
+Use a WAV path in place of `demo` to process a recording. The last word is one
+of `clean`, `room`, `hall` or `shimmer`.
+
+## Test
+
+    cargo test --workspace --features rt-paranoid
+
+The tests cover echo timing, reverb decay against the knob, the shimmer octave,
+worst-case settings, bad input, clicks, saving and restoring settings, and
+memory use while playing.
+
+## No sound?
+
+- **Set the interface to 48 kHz** in Audio MIDI Setup. With a Scarlett 4i4 at
+  192 kHz the app received the guitar but nothing was heard; it worked at 48 kHz.
+  The app's `--sample-rate` option does not change the interface's own setting.
+- **Plug headphones into the interface,** not the Mac.
+- **Allow microphone access** for vguitar, then quit and reopen it.
+- **Watch the Input meter.** If it doesn't move, try Input 2 and check the gain.
+
+## Licences
+
+truce is under [its own licence](https://github.com/truce-audio/truce/blob/main/LICENSE):
+MIT or Apache-2.0, with a restriction on selling truce itself as a framework.
+This project does not have a licence of its own yet.

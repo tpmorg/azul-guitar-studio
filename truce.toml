@@ -1,0 +1,14 @@
+[vendor]
+name = "vguitar"
+id = "local.vguitar"
+url = "https://example.com"
+au_manufacturer = "Vgtr"
+
+[[plugin]]
+name = "vguitar"
+bundle_id = "vguitar"
+crate = "vguitar"
+category = "effect"
+fourcc = "Vgui"
+au_tag = "Effects"
+vst3_subcategory = "Reverb"
