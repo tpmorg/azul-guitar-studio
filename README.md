@@ -148,6 +148,7 @@ will load the wrong values.
 | `src/lib.rs` | Parameters, and the audio callback that feeds the sound code. |
 | `src/window.rs` | The window, drawn with egui to look like a 1980 stereo receiver. |
 | `assets/fonts/` | Barlow and Michroma, under the SIL Open Font License. |
+| `assets/icon.icns` | The app icon, drawn for this project. |
 | `src/main.rs` | Starts the standalone app. |
 | `truce.toml` | Plugin names and IDs. |
 | `run.sh` | Builds and opens the app. |
@@ -187,6 +188,8 @@ Press Cmd+I to turn it on, and pick the audio devices in the menu bar.
 It isn't in git; make it with:
 
     osacompile -o "Play Guitar.app" launcher.applescript
+    cp assets/icon.icns "Play Guitar.app/Contents/Resources/applet.icns"
+    codesign --force --sign - "Play Guitar.app"
 
 Keep it in this folder and use an alias for the Dock or Desktop. Its settings
 are in `launch.sh`. For another interface, change `DEVICE` there. It uses
