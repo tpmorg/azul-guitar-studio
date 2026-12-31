@@ -1,4 +1,4 @@
-use vguitar_dsp::{Engine, Settings};
+use vguitar_dsp::{Engine, Settings, Voice};
 
 const SR: f32 = 48_000.0;
 
@@ -89,7 +89,7 @@ fn worst_case_settings_stay_controlled_and_die_away() {
     for sr in [44_100.0, 48_000.0, 96_000.0] {
         let s = Settings {
             input_db: 12.0, output_db: 12.0, amp_on: true, body: 1.0, bass_db: 12.0, mid_db: 12.0, treble_db: 12.0,
-            synth_on: true, synth_level: 1.0, synth_bright: 1.0,
+            synth_on: true, synth_level: 1.0, synth_voice: Voice::Quena,
             chorus_on: true, chorus_hz: 3.5, chorus_depth: 1.0, chorus_mix: 0.5, chorus_width: 1.0,
             delay_on: true, delay_ms: 20.0, repeats: 0.9, delay_mix: 1.0,
             reverb_on: true, size: 1.0, decay_s: 20.0, tone_hz: 12_000.0, shimmer: 1.0, reverb_mix: 1.0,
@@ -302,5 +302,24 @@ fn synth_follows_a_run_without_wrong_notes() {
         let cents = 1200.0 * (pitch_of(&out[i * 6_000 + 3_000..(i + 1) * 6_000]) / hz).log2();
         println!("{hz}: {cents:+.0} cents");
         assert!(cents.abs() < 30.0, "{hz}: {cents}");
+    }
+}
+
+#[test]
+fn every_voice_is_in_tune_and_about_as_loud() {
+    for (voice, octave) in [(Voice::Flute, 1.0), (Voice::Whistle, 2.0), (Voice::Pipes, 1.0), (Voice::Quena, 1.0)] {
+        for hz in [110.0, 440.0, 1318.5] {
+            let s = Settings { synth_on: true, synth_level: 1.0, synth_voice: voice, ..dry() };
+            let input = |n| pluck(hz, 0.1, n);
+            let (with, without) = (run(SR, s, 0.9, input), run(SR, dry(), 0.9, input));
+            let out: Vec<(f32, f32)> = with.iter().zip(&without).map(|(a, b)| (a.0 - b.0, 0.0)).skip(14_400).collect();
+            // The strongest pitch near the note, a tenth of a semitone at a time.
+            let near = |c: i32| hz * octave * (c as f32 / 120.0).exp2();
+            let top = (-10..=10).max_by(|a, b| level_at(&out, near(*a)).total_cmp(&level_at(&out, near(*b)))).unwrap();
+            let left: Vec<f32> = out.iter().map(|x| x.0).collect();
+            println!("{voice:?} {hz}: {:+} cents, {:.1} dB", top * 10, loudness(&left));
+            assert!(top.abs() <= 1, "{voice:?} {hz}: {top}");
+            assert!((-20.0..-12.0).contains(&loudness(&left)));
+        }
     }
 }

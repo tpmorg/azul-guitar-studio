@@ -16,6 +16,7 @@ use chorus::Chorus;
 use delay::Delay;
 use reverb::Reverb;
 use synth::Synth;
+pub use synth::Voice;
 
 /// Every knob, in the units the knob shows. Amounts and mixes are 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,8 +32,7 @@ pub struct Settings {
 
     pub synth_on: bool,
     pub synth_level: f32,
-    /// 0 is a flute, 1 is a brassy guitar synth.
-    pub synth_bright: f32,
+    pub synth_voice: Voice,
 
     pub chorus_on: bool,
     pub chorus_hz: f32,
@@ -65,7 +65,7 @@ impl Default for Settings {
             treble_db: 0.0,
             synth_on: false,
             synth_level: 0.2,
-            synth_bright: 0.0,
+            synth_voice: Voice::Flute,
             chorus_on: false,
             chorus_hz: 0.8,
             chorus_depth: 0.5,

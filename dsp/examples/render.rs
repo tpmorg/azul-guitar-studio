@@ -1,8 +1,8 @@
 //! Play a WAV through the sound code:
-//! cargo run --release -p vguitar-dsp --example render -- in.wav out.wav [clean|room|hall|shimmer|chorus|flute|flute-loud|brass|voice]
+//! cargo run --release -p vguitar-dsp --example render -- in.wav out.wav [clean|room|hall|shimmer|chorus|flute|flute-loud|whistle|pipes|quena|voice]
 //! With `demo` as the input it makes its own plucked notes, with `phrase` a melody and a chord.
 
-use vguitar_dsp::{Engine, Settings};
+use vguitar_dsp::{Engine, Settings, Voice};
 
 /// A rough plucked string, only good enough to hear the effects working.
 fn demo() -> (Vec<f32>, u32) {
@@ -74,7 +74,7 @@ fn phrase() -> (Vec<f32>, u32) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, output, rest @ ..] = &args[..] else {
-        eprintln!("usage: render <in.wav|demo|phrase> <out.wav> [clean|room|hall|shimmer|chorus|flute|flute-loud|brass|voice]");
+        eprintln!("usage: render <in.wav|demo|phrase> <out.wav> [clean|room|hall|shimmer|chorus|flute|flute-loud|whistle|pipes|quena|voice]");
         std::process::exit(2);
     };
     let (guitar, sr) = if input == "demo" {
@@ -102,7 +102,9 @@ fn main() {
         "flute" => Settings { synth_on: true, ..d },
         "voice" => Settings { synth_on: true, delay_on: false, reverb_on: false, amp_on: false, ..d },
         "flute-loud" => Settings { synth_on: true, synth_level: 0.45, ..d },
-        "brass" => Settings { synth_on: true, synth_bright: 0.7, ..d },
+        "whistle" => Settings { synth_on: true, synth_voice: Voice::Whistle, synth_level: 0.35, ..d },
+        "pipes" => Settings { synth_on: true, synth_voice: Voice::Pipes, synth_level: 0.35, ..d },
+        "quena" => Settings { synth_on: true, synth_voice: Voice::Quena, synth_level: 0.35, ..d },
         _ => d,
     };
     let mut e = Engine::new(sr as f32, &s);
