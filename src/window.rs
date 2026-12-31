@@ -20,7 +20,7 @@ use truce_params::Params;
 
 type Ctx = PluginContext<AzulParams>;
 
-pub const SIZE: (u32, u32) = (1230, 456);
+pub const SIZE: (u32, u32) = (1230, 594);
 pub const TEXT_FONT: &[u8] = include_bytes!("../assets/fonts/Barlow-Medium.ttf");
 const WIDE_FONT: &[u8] = include_bytes!("../assets/fonts/Michroma-Regular.ttf");
 
@@ -262,8 +262,8 @@ fn set(ctx: &Ctx, id: P, value: f64) {
 
 struct Knob(P, &'static str);
 
-#[allow(clippy::too_many_arguments)]
-fn section(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2, name: &str, on_id: P, apart: f32, knobs: &[Knob]) {
+/// The name, lamp and switch of an effect. Returns whether it is on.
+fn switch(ui: &mut Ui, ctx: &Ctx, at: Pos2, name: &str, on_id: P) -> bool {
     let on = ctx.get_param(on_id) > 0.5;
     let font = wide(ui.ctx(), 11.0);
     ui.painter().text(at, Align2::LEFT_TOP, name, font, INK);
@@ -273,11 +273,55 @@ fn section(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2, name: &str, 
         set(ctx, on_id, if on { 0.0 } else { 1.0 });
     }
     text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, if on { "ON" } else { "OFF" }, 11.0, INK_SOFT);
+    on
+}
+
+fn section(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2, name: &str, on_id: P, knobs: &[Knob]) {
+    let on = switch(ui, ctx, at, name, on_id);
     for (n, Knob(id, label)) in knobs.iter().enumerate() {
-        let c = at + vec2(110.0 + n as f32 * apart, 46.0);
+        let c = at + vec2(118.0 + n as f32 * 122.0, 46.0);
         let full = format!("{name} {label}");
         knob(ui, ctx, touched, c, 25.0, *id, label, &full, on);
     }
+}
+
+fn reverb(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2) {
+    let on = switch(ui, ctx, at, "REVERB", P::ReverbOn);
+    let space = (ctx.get_param(P::Space) * 2.0).round() as usize;
+    for (n, name) in ["PLATE", "HALL", "CLOUD"].into_iter().enumerate() {
+        let r = Rect::from_min_size(at + vec2(100.0 + n as f32 * 52.0, 38.0), vec2(38.0, 17.0));
+        lamp(ui.painter(), r.center_top() - vec2(0.0, 11.0), on && n == space);
+        if button(ui, r, name, n == space) && n != space {
+            set(ctx, P::Space, n as f64 / 2.0);
+            // The new space starts empty, so there is nothing left to hold.
+            set(ctx, P::Hold, 0.0);
+        }
+        text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, name, 11.0, INK);
+    }
+    let knobs = [
+        (P::PreDelay, "PRE-DELAY"),
+        (P::Size, "SIZE"),
+        (P::Decay, "DECAY"),
+        (P::Tone, "TONE"),
+        (P::LowCut, "LOW CUT"),
+        (P::Modulation, "MOD"),
+        (P::Shimmer, "SHIMMER"),
+        (P::ReverbMix, "MIX"),
+    ];
+    for (n, (id, label)) in knobs.into_iter().enumerate() {
+        let c = at + vec2(304.0 + n as f32 * 96.0, 46.0);
+        knob(ui, ctx, touched, c, 25.0, id, label, &format!("REVERB {label}"), on);
+    }
+    let held = ctx.get_param(P::Hold) > 0.5;
+    let r = Rect::from_min_size(at + vec2(1064.0, 36.0), vec2(62.0, 22.0));
+    lamp(ui.painter(), r.center_top() - vec2(0.0, 11.0), on && held);
+    if held && ctx.get_param(P::ReverbOn) < 0.5 {
+        // Switching the reverb off lets go.
+        set(ctx, P::Hold, 0.0);
+    } else if button(ui, r, "HOLD", held) && on {
+        set(ctx, P::Hold, if held { 0.0 } else { 1.0 });
+    }
+    text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, "HOLD", 12.0, INK);
 }
 
 const MARKS: [f32; 8] = [-50.0, -40.0, -30.0, -20.0, -12.0, -6.0, -3.0, 0.0];
@@ -381,38 +425,32 @@ pub fn draw(ui: &mut Ui, ctx: &Ctx) {
     knob(ui, ctx, &mut touched, at(1134.0, 64.0), 36.0, P::Output, "VOLUME", "Volume", true);
 
     groove(ui.painter(), at(36.0, 164.0), at(1194.0, 164.0));
-    section(ui, ctx, &mut touched, at(42.0, 178.0), "AMP", P::AmpOn, 82.0, &[
+    section(ui, ctx, &mut touched, at(42.0, 178.0), "AMP", P::AmpOn, &[
         Knob(P::Body, "BODY"),
         Knob(P::Bass, "BASS"),
         Knob(P::Mid, "MID"),
         Knob(P::Treble, "TREBLE"),
     ]);
-    groove(ui.painter(), at(479.0, 176.0), at(479.0, 290.0));
-    section(ui, ctx, &mut touched, at(498.0, 178.0), "SYNTH", P::SynthOn, 82.0, &[
+    groove(ui.painter(), at(666.0, 176.0), at(666.0, 290.0));
+    section(ui, ctx, &mut touched, at(690.0, 178.0), "SYNTH", P::SynthOn, &[
         Knob(P::SynthBlend, "BLEND"),
         Knob(P::SynthSwell, "SWELL"),
     ]);
-    groove(ui.painter(), at(741.0, 176.0), at(741.0, 290.0));
-    section(ui, ctx, &mut touched, at(760.0, 178.0), "CHORUS", P::ChorusOn, 82.0, &[
+    groove(ui.painter(), at(36.0, 302.0), at(1194.0, 302.0));
+    section(ui, ctx, &mut touched, at(42.0, 316.0), "CHORUS", P::ChorusOn, &[
         Knob(P::ChorusRate, "RATE"),
         Knob(P::ChorusDepth, "DEPTH"),
         Knob(P::ChorusMix, "MIX"),
         Knob(P::ChorusWidth, "WIDTH"),
     ]);
-    groove(ui.painter(), at(36.0, 302.0), at(1194.0, 302.0));
-    section(ui, ctx, &mut touched, at(42.0, 316.0), "DELAY", P::DelayOn, 122.0, &[
+    groove(ui.painter(), at(666.0, 314.0), at(666.0, 428.0));
+    section(ui, ctx, &mut touched, at(690.0, 316.0), "DELAY", P::DelayOn, &[
         Knob(P::Time, "TIME"),
         Knob(P::Repeats, "REPEATS"),
         Knob(P::DelayMix, "MIX"),
     ]);
-    groove(ui.painter(), at(486.0, 314.0), at(486.0, 428.0));
-    section(ui, ctx, &mut touched, at(505.0, 316.0), "REVERB", P::ReverbOn, 122.0, &[
-        Knob(P::Size, "SIZE"),
-        Knob(P::Decay, "DECAY"),
-        Knob(P::Tone, "TONE"),
-        Knob(P::Shimmer, "SHIMMER"),
-        Knob(P::ReverbMix, "MIX"),
-    ]);
+    groove(ui.painter(), at(36.0, 440.0), at(1194.0, 440.0));
+    reverb(ui, ctx, &mut touched, at(42.0, 454.0));
 
     display(ui, ctx, &touched, Rect::from_min_max(at(190.0, 24.0), at(964.0, 142.0)));
     // The meters move on their own, so keep drawing.

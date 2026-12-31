@@ -35,20 +35,21 @@ const TINY: f32 = 1e-12;
 /// Blend is squared, so the quiet part of the knob has the finest control.
 const LOUDEST: f32 = 1.6;
 
+/// A point on a turning wheel (a complex number).
 #[derive(Clone, Copy, Default)]
-struct C {
-    re: f32,
-    im: f32,
+pub(crate) struct C {
+    pub re: f32,
+    pub im: f32,
 }
 
 impl C {
-    fn times(self, o: C) -> C {
+    pub fn times(self, o: C) -> C {
         C { re: self.re * o.re - self.im * o.im, im: self.re * o.im + self.im * o.re }
     }
-    fn conj(self) -> C {
+    pub fn conj(self) -> C {
         C { re: self.re, im: -self.im }
     }
-    fn size2(self) -> f32 {
+    pub fn size2(self) -> f32 {
         self.re * self.re + self.im * self.im
     }
 }

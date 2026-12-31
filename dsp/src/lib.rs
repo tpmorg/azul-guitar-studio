@@ -7,12 +7,14 @@ mod amp;
 mod chorus;
 mod delay;
 mod filter;
+mod octave;
 mod reverb;
 mod synth;
 
 use amp::Amp;
 use chorus::Chorus;
 use delay::Delay;
+pub use reverb::Space;
 use reverb::Reverb;
 use synth::Synth;
 
@@ -44,10 +46,15 @@ pub struct Settings {
     pub delay_mix: f32,
 
     pub reverb_on: bool,
+    pub space: Space,
+    pub pre_ms: f32,
     pub size: f32,
     pub decay_s: f32,
     pub tone_hz: f32,
+    pub low_cut_hz: f32,
+    pub modulation: f32,
     pub shimmer: f32,
+    pub hold: bool,
     pub reverb_mix: f32,
 }
 
@@ -74,10 +81,15 @@ impl Default for Settings {
             repeats: 0.3,
             delay_mix: 0.15,
             reverb_on: true,
+            space: Space::Hall,
+            pre_ms: 0.0,
             size: 0.7,
             decay_s: 4.0,
             tone_hz: 5000.0,
+            low_cut_hz: 110.0,
+            modulation: 0.4,
             shimmer: 0.0,
+            hold: false,
             reverb_mix: 0.3,
         }
     }

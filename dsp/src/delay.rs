@@ -30,6 +30,20 @@ impl Line {
         let at = |n: usize| self.buf[self.pos.wrapping_sub(n) & mask];
         at(whole) + (at(whole + 1) - at(whole)) * part
     }
+    /// Like `read`, but keeps the treble when the point falls between samples.
+    /// For sound that goes round many times. `back` must be at least 1.
+    pub fn read_clean(&self, back: f32) -> f32 {
+        let mask = self.buf.len() - 1;
+        let whole = back as usize;
+        let t = back - whole as f32;
+        let at = |n: usize| self.buf[self.pos.wrapping_sub(n) & mask];
+        let (a, b, c, d) = (at(whole - 1), at(whole), at(whole + 1), at(whole + 2));
+        let (k1, k2, k3) = ((c - a) * 0.5, a - 2.5 * b + 2.0 * c - 0.5 * d, (d - a) * 0.5 + 1.5 * (b - c));
+        ((k3 * t + k2) * t + k1) * t + b
+    }
+    pub fn clear(&mut self) {
+        self.buf.fill(0.0);
+    }
 }
 
 pub struct Delay {

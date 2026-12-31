@@ -19,6 +19,13 @@ pub enum Input {
     Both,
 }
 
+#[derive(ParamEnum)]
+pub enum Space {
+    Plate,
+    Hall,
+    Cloud,
+}
+
 // Ids are fixed so that saved Reaper projects survive later changes.
 // Never reuse or renumber one.
 #[derive(Params)]
@@ -70,16 +77,26 @@ pub struct AzulParams {
 
     #[param(id = 30, name = "Reverb On", group = "Reverb", default = true)]
     pub reverb_on: BoolParam,
+    #[param(id = 36, name = "Reverb Space", group = "Reverb", default = 1)]
+    pub space: EnumParam<Space>,
+    #[param(id = 37, name = "Reverb Pre-delay", group = "Reverb", range = "linear(0, 250)", default = 0.0, unit = "ms")]
+    pub pre_delay: FloatParam,
     #[param(id = 31, name = "Reverb Size", group = "Reverb", range = "linear(0, 1)", default = 0.7, unit = "%")]
     pub size: FloatParam,
     #[param(id = 32, name = "Reverb Decay", group = "Reverb", range = "log(0.3, 20)", default = 4.0, unit = "s")]
     pub decay: FloatParam,
     #[param(id = 33, name = "Reverb Tone", group = "Reverb", range = "log(1000, 12000)", default = 5000.0, unit = "Hz")]
     pub tone: FloatParam,
+    #[param(id = 38, name = "Reverb Low Cut", group = "Reverb", range = "log(20, 800)", default = 110.0, unit = "Hz")]
+    pub low_cut: FloatParam,
+    #[param(id = 39, name = "Reverb Mod", group = "Reverb", range = "linear(0, 1)", default = 0.4, unit = "%")]
+    pub modulation: FloatParam,
     #[param(id = 34, name = "Shimmer", group = "Reverb", range = "linear(0, 1)", default = 0.0, unit = "%")]
     pub shimmer: FloatParam,
     #[param(id = 35, name = "Reverb Mix", group = "Reverb", range = "linear(0, 1)", default = 0.3, unit = "%")]
     pub reverb_mix: FloatParam,
+    #[param(id = 60, name = "Reverb Hold", group = "Reverb", default = false)]
+    pub hold: BoolParam,
 
     #[meter]
     pub meter_in: MeterSlot,
@@ -118,10 +135,19 @@ impl AzulParams {
             repeats: v(&self.repeats),
             delay_mix: v(&self.delay_mix),
             reverb_on: self.reverb_on.value(),
+            space: match self.space.value() {
+                Space::Plate => azul_dsp::Space::Plate,
+                Space::Hall => azul_dsp::Space::Hall,
+                Space::Cloud => azul_dsp::Space::Cloud,
+            },
+            pre_ms: v(&self.pre_delay),
             size: v(&self.size),
             decay_s: v(&self.decay),
             tone_hz: v(&self.tone),
+            low_cut_hz: v(&self.low_cut),
+            modulation: v(&self.modulation),
             shimmer: v(&self.shimmer),
+            hold: self.hold.value(),
             reverb_mix: v(&self.reverb_mix),
         }
     }
@@ -269,6 +295,8 @@ mod tests {
                 .duration(Duration::from_millis(500))
                 .input(InputSource::Constant(0.3))
                 .set_param(P::SynthOn, 1.0)
+                .set_param(P::Space, 1.0)
+                .set_param(P::Shimmer, 0.5)
                 .run();
         });
     }
@@ -283,6 +311,7 @@ mod tests {
             .set_param(P::ChorusOn, 1.0)
             .set_param(P::SynthOn, 1.0)
             .set_param(P::DelayOn, 0.0)
+            .set_param(P::Space, 1.0)
             .run();
     }
 }

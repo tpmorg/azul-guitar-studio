@@ -87,15 +87,25 @@ A feedback delay network, in the spirit of large ambient reverb pedals. It is
 an original design, not a copy of any product.
 
 - **Diffusion:** four all-pass filters per side smear the sound first.
-- **Tank:** eight delay lines (61 to 127 ms at full size) feed each other
-  through a Householder matrix, which mixes them without adding energy.
+- **Tank:** eight delay lines feed each other through a Householder matrix, which
+  mixes them without adding energy. An all-pass filter inside each line
+  multiplies the echoes on every trip.
+- **Plate, Hall, Cloud:** the same parts with different proportions. The plate has
+  short lines and lets some of the first smear straight through, so it answers at
+  once. The cloud has long lines and six more all-pass filters in front, up to
+  151 ms each, so it swells in behind the guitar. Changing between them fades out
+  and starts empty.
 - **Decay:** each line's gain is worked out from its length so the tail falls
   60 dB in the time shown on the knob, 0.3 to 20 seconds.
-- **Tone:** a low-pass filter in every line darkens the tail as it fades.
-- **Movement:** the line lengths drift by 0.35 ms at 0.6 Hz, each at a different
-  point in the cycle, so the tail doesn't ring at fixed pitches.
-- **Shimmer:** the tail is raised an octave by two overlapping 90 ms slices
-  played at double speed, then fed back in through `tanh` so it can't run away.
+- **Tone** darkens the tail as it fades. **Low Cut** keeps bass out of the reverb.
+- **Pre-delay** holds the reverb back by up to 250 ms, to keep the picking clear.
+- **Mod:** the line lengths drift slowly, each at its own pace, by up to 2.2 ms
+  either way (more in the cloud). At 0% the tail stands still.
+- **Shimmer** (`dsp/src/octave.rs`): the tail is split into semitone bands, each
+  is raised an octave by squaring its wave, and the result is fed back in through
+  `tanh`. It is eased off in very long tails so that it always dies away.
+- **Hold** closes the loop: nothing gets in and nothing is lost, so the tail stays
+  while you play over it with a dry guitar.
 
 ### Safety
 
@@ -136,6 +146,11 @@ an original design, not a copy of any product.
 | 33 | Reverb Tone | 1000 to 12000 Hz (log) | 5000 Hz |
 | 34 | Shimmer | 0 to 100 % | 0 % |
 | 35 | Reverb Mix | 0 to 100 % | 30 % |
+| 36 | Reverb Space | Plate, Hall, Cloud | Hall |
+| 37 | Reverb Pre-delay | 0 to 250 ms | 0 ms |
+| 38 | Reverb Low Cut | 20 to 800 Hz (log) | 110 Hz |
+| 39 | Reverb Mod | 0 to 100 % | 40 % |
+| 60 | Reverb Hold | on / off | off |
 
 The IDs are fixed. Never renumber or reuse one, or saved DAW projects and presets
 will load the wrong values.
@@ -214,7 +229,7 @@ In a terminal with the `export` lines above set:
     cargo run --release -p azul-dsp --example render -- demo out.wav shimmer
 
 Use a WAV path in place of `demo` to process a recording. The last word is one
-of `clean`, `room`, `hall`, `shimmer`, `chorus` or `synth`. Use `phrase` in place of `demo` for a
+of `clean`, `plate`, `hall`, `cloud`, `shimmer`, `hold`, `chorus` or `synth`. Use `phrase` in place of `demo` for a
 melody that ends on a chord.
 
 ## Test

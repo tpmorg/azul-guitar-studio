@@ -1,4 +1,4 @@
-use azul_dsp::{Engine, Settings};
+use azul_dsp::{Engine, Settings, Space};
 
 const SR: f32 = 48_000.0;
 
@@ -93,6 +93,7 @@ fn worst_case_settings_stay_controlled_and_die_away() {
             chorus_on: true, chorus_hz: 3.5, chorus_depth: 1.0, chorus_mix: 0.5, chorus_width: 1.0,
             delay_on: true, delay_ms: 20.0, repeats: 0.9, delay_mix: 1.0,
             reverb_on: true, size: 1.0, decay_s: 20.0, tone_hz: 12_000.0, shimmer: 1.0, reverb_mix: 1.0,
+            space: Space::Cloud, pre_ms: 250.0, low_cut_hz: 20.0, modulation: 1.0, hold: false,
         };
         let mut e = Engine::new(sr, &s);
         let mut seed = 1u32;
@@ -109,13 +110,27 @@ fn worst_case_settings_stay_controlled_and_die_away() {
     }
 }
 
-#[test]
-fn full_shimmer_fades_by_itself() {
-    let s = Settings { reverb_on: true, reverb_mix: 1.0, shimmer: 1.0, decay_s: 20.0, size: 0.3, tone_hz: 12_000.0, ..dry() };
+fn full_shimmer_fades(space: Space, size: f32) {
+    let s = Settings { shimmer: 1.0, decay_s: 20.0, size, tone_hz: 12_000.0, ..only_reverb(space) };
     let out = run(SR, s, 60.0, |n| if n < 48_000 { sine(330.0, 0.5)(n) } else { 0.0 });
     let at = |t: usize| to_db(rms(&out[t * 48_000..(t + 2) * 48_000]));
-    println!("5 s {:.0} dB, 25 s {:.0} dB, 57 s {:.0} dB", at(5), at(25), at(57));
+    println!("{space:?} {size}: 5 s {:.0} dB, 25 s {:.0} dB, 57 s {:.0} dB", at(5), at(25), at(57));
     assert!(at(57) < at(5) - 30.0);
+}
+
+#[test]
+fn full_shimmer_fades_in_a_plate() {
+    full_shimmer_fades(Space::Plate, 0.0);
+}
+
+#[test]
+fn full_shimmer_fades_in_a_hall() {
+    full_shimmer_fades(Space::Hall, 0.3);
+}
+
+#[test]
+fn full_shimmer_fades_in_a_cloud() {
+    full_shimmer_fades(Space::Cloud, 1.0);
 }
 
 #[test]
@@ -345,4 +360,122 @@ fn switching_the_synth_does_not_click() {
     let (steady, switched) = (jump(1.0, true, true), jump(1.0, true, false));
     println!("largest jump {steady} steady, {switched} switched");
     assert!(switched < steady * 1.1);
+}
+
+const SPACES: [Space; 3] = [Space::Plate, Space::Hall, Space::Cloud];
+
+fn only_reverb(space: Space) -> Settings {
+    Settings { reverb_on: true, reverb_mix: 1.0, space, ..dry() }
+}
+
+#[test]
+fn plate_answers_at_once_and_cloud_swells_in() {
+    // When a tenth of the energy of the first two seconds has arrived.
+    let soon = SPACES.map(|space| {
+        let out = run(SR, only_reverb(space), 2.0, click);
+        let energy: Vec<f32> = out.iter().skip(1).map(|(l, r)| l * l + r * r).collect();
+        let total: f32 = energy.iter().sum();
+        let mut sum = 0.0;
+        energy.iter().position(|e| { sum += e; sum > total * 0.1 }).unwrap() as f32 / SR * 1000.0
+    });
+    println!("first tenth of the tail after {soon:.0?} ms");
+    assert!(soon[0] < soon[1] && soon[1] * 2.0 < soon[2], "{soon:?}");
+}
+
+#[test]
+fn the_spaces_are_about_equally_loud() {
+    let loud = SPACES.map(|space| {
+        let out = run(SR, only_reverb(space), 6.0, |n| pluck(196.0 * (1.0 + (n / 24_000 % 4) as f32 * 0.26), 0.0, n % 24_000));
+        to_db(rms(&out[2 * SR as usize..]))
+    });
+    println!("{loud:.1?} dB");
+    assert!(loud.iter().all(|x| (x - loud[1]).abs() < 1.5), "{loud:?}");
+}
+
+#[test]
+fn pre_delay_waits() {
+    let first = |pre_ms| {
+        let s = Settings { pre_ms, ..only_reverb(Space::Plate) };
+        run(SR, s, 0.5, click).iter().skip(1).position(|x| x.0.abs() > 1e-4).unwrap() as f32
+    };
+    let late = first(100.0) - first(0.0);
+    assert!((late - 4800.0).abs() < 3.0, "{late}");
+}
+
+#[test]
+fn hold_keeps_the_tail_and_lets_nothing_in() {
+    for space in SPACES {
+        let s = Settings { shimmer: 0.5, ..only_reverb(space) };
+        let mut e = Engine::new(SR, &s);
+        let note = sine(330.0, 0.3);
+        let mut out = Vec::new();
+        for n in 0..(SR as usize * 34) {
+            if n == 48_000 {
+                e.set(&Settings { hold: true, ..s });
+            }
+            // A second, different note after the tail is held must not get in.
+            let x = if n < 60_000 { note(n) } else if n < 20 * 48_000 { sine(523.0, 0.3)(n) } else { 0.0 };
+            out.push(e.process(x));
+        }
+        let at = |t: usize| &out[t * 48_000..(t + 2) * 48_000];
+        let (early, late) = (to_db(rms(at(2))), to_db(rms(at(32))));
+        println!("{space:?}: {early:.1} dB held, {late:.1} dB half a minute later");
+        assert!((early - late).abs() < 0.5 && early > -45.0);
+        e.set(&s);
+        let tail: Vec<_> = (0..SR as usize * 12).map(|_| e.process(0.0)).collect();
+        assert!(to_db(rms(&tail[SR as usize * 11..])) < late - 40.0);
+    }
+}
+
+#[test]
+fn hold_never_keeps_silence() {
+    // Hold is already on when the app opens, and again when the space changes.
+    let s = Settings { hold: true, ..only_reverb(Space::Hall) };
+    let mut e = Engine::new(SR, &s);
+    let note = sine(330.0, 0.3);
+    for space in SPACES {
+        let s = Settings { space, ..s };
+        let out: Vec<_> = (0..SR as usize * 4).map(|n| {
+            if n % 256 == 0 {
+                e.set(&s);
+            }
+            e.process(note(n))
+        }).collect();
+        assert!(to_db(rms(&out[SR as usize * 3..])) > -40.0, "{space:?} is silent");
+    }
+}
+
+#[test]
+fn changing_space_does_not_click() {
+    let mut e = Engine::new(SR, &only_reverb(Space::Hall));
+    let input = sine(110.0, 0.2);
+    let (mut last, mut worst) = (0.0f32, 0.0f32);
+    for n in 0..(SR as usize * 6) {
+        if n % 256 == 0 {
+            e.set(&only_reverb(SPACES[n / 40_000 % 3]));
+        }
+        let (l, _) = e.process(input(n));
+        worst = worst.max((l - last).abs());
+        last = l;
+    }
+    println!("largest jump {worst}");
+    assert!(worst < 0.05, "{worst}");
+}
+
+#[test]
+fn hold_lets_go_when_the_reverb_is_switched_off() {
+    let s = only_reverb(Space::Hall);
+    let mut e = Engine::new(SR, &s);
+    let note = sine(330.0, 0.3);
+    let mut out = Vec::new();
+    for n in 0..(SR as usize * 12) {
+        match n / 48_000 {
+            0 => e.set(&s),
+            1 => e.set(&Settings { hold: true, ..s }),
+            2..=7 => e.set(&Settings { hold: true, reverb_on: false, ..s }),
+            _ => e.set(&Settings { hold: true, ..s }),
+        }
+        out.push(e.process(note(n)));
+    }
+    assert!(to_db(rms(&out[SR as usize * 11..])) > -40.0, "the reverb came back silent");
 }

@@ -1,8 +1,8 @@
 //! Play a WAV through the sound code:
-//! cargo run --release -p azul-dsp --example render -- in.wav out.wav [clean|room|hall|shimmer|chorus|synth]
+//! cargo run --release -p azul-dsp --example render -- in.wav out.wav [clean|plate|hall|cloud|shimmer|hold|chorus|synth]
 //! With `demo` as the input it makes its own plucked notes, with `phrase` a melody and a chord.
 
-use azul_dsp::{Engine, Settings};
+use azul_dsp::{Engine, Settings, Space};
 
 /// A rough plucked string, only good enough to hear the effects working.
 fn demo() -> (Vec<f32>, u32) {
@@ -74,7 +74,7 @@ fn phrase() -> (Vec<f32>, u32) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, output, rest @ ..] = &args[..] else {
-        eprintln!("usage: render <in.wav|demo|phrase> <out.wav> [clean|room|hall|shimmer|chorus|synth]");
+        eprintln!("usage: render <in.wav|demo|phrase> <out.wav> [clean|plate|hall|cloud|shimmer|hold|chorus|synth]");
         std::process::exit(2);
     };
     let (guitar, sr) = if input == "demo" {
@@ -93,21 +93,40 @@ fn main() {
         };
         (all.into_iter().step_by(spec.channels as usize).collect(), spec.sample_rate)
     };
+    let choice = rest.first().map_or("hall", String::as_str);
+    // For `hold`: the last few seconds first, held, with the start played over it.
+    let first = 5 * sr as usize;
+    let (guitar, hold_at) = if choice == "hold" {
+        let from = guitar.len().saturating_sub(first / 2);
+        let mut both = guitar[from..].to_vec();
+        both.resize(first, 0.0);
+        both.extend(&guitar[..from]);
+        (both, first / 2)
+    } else {
+        (guitar, usize::MAX)
+    };
     let d = Settings::default();
-    let s = match rest.first().map_or("hall", String::as_str) {
+    let s = match choice {
         "clean" => Settings { delay_on: false, reverb_on: false, body: 0.0, amp_on: false, ..d },
-        "room" => Settings { delay_on: false, size: 0.1, decay_s: 1.2, reverb_mix: 0.2, ..d },
-        "shimmer" => Settings { size: 1.0, decay_s: 8.0, shimmer: 0.6, reverb_mix: 0.5, ..d },
+        "plate" => Settings { delay_on: false, space: Space::Plate, size: 0.6, decay_s: 2.2, tone_hz: 7000.0, reverb_mix: 0.3, ..d },
+        "cloud" => Settings { delay_on: false, space: Space::Cloud, size: 0.7, decay_s: 9.0, modulation: 0.6, reverb_mix: 0.45, ..d },
+        "shimmer" => Settings { delay_on: false, space: Space::Cloud, size: 0.8, decay_s: 9.0, modulation: 0.6, shimmer: 0.6, reverb_mix: 0.45, ..d },
+        "hold" => Settings { delay_on: false, space: Space::Cloud, size: 0.7, decay_s: 9.0, modulation: 0.6, reverb_mix: 0.4, ..d },
         "chorus" => Settings { chorus_on: true, delay_on: false, size: 0.4, decay_s: 1.8, reverb_mix: 0.15, ..d },
         "synth" => Settings { synth_on: true, ..d },
-        _ => d,
+        _ => Settings { delay_on: false, ..d },
     };
     let mut e = Engine::new(sr as f32, &s);
     let spec = hound::WavSpec { channels: 2, sample_rate: sr, bits_per_sample: 24, sample_format: hound::SampleFormat::Int };
     let mut w = hound::WavWriter::create(output, spec).expect("can't create the output");
     let started = std::time::Instant::now();
     let tail = sr as usize * 4;
-    let out: Vec<_> = guitar.iter().copied().chain(std::iter::repeat_n(0.0, tail)).map(|x| e.process(x)).collect();
+    let out: Vec<_> = guitar.iter().copied().chain(std::iter::repeat_n(0.0, tail)).enumerate().map(|(n, x)| {
+        if n == hold_at {
+            e.set(&Settings { hold: true, ..s });
+        }
+        e.process(x)
+    }).collect();
     let took = started.elapsed().as_secs_f32();
     let secs = out.len() as f32 / sr as f32;
     let peak = out.iter().fold(0.0f32, |m, x| m.max(x.0.abs()).max(x.1.abs()));
