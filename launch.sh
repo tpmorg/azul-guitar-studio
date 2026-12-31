@@ -1,7 +1,7 @@
 #!/bin/sh
 # Used by "Play Guitar.app": opens the amp on the Scarlett with the guitar on.
-# Sound goes to outputs 3-4, the 4i4 headphone jack. For speakers on outputs 1-2,
-# change 3-4 below.
+# Layout 1 plays the same stereo sound on outputs 1-2 (speakers) and 3-4 (the 4i4
+# headphone jack).
 # Prints "ok", or a message to show.
 cd "$(dirname "$0")" || exit 1
 APP="$PWD/target/bundles/vguitar.app"
@@ -21,7 +21,7 @@ if [ -z "$info" ]; then
   echo "I can't find the Scarlett. Plug it in, wait a few seconds, then try again."; exit 0
 fi
 "$OPEN" -n --stdout "$PWD/target/app.log" --stderr "$PWD/target/app.log" "$APP" --args \
-  --input "$DEVICE" --output "$DEVICE" --output-channels 3-4 --input-enabled on --sample-rate 48000 --buffer 128 --verbose
+  --input "$DEVICE" --output "$DEVICE" --bus-layout 1 --input-enabled on --sample-rate 48000 --buffer 128 --verbose
 rate=$(echo "$info" | /usr/bin/awk '/SampleRate/ {print $3; exit}')
 if [ "$rate" != 48000 ]; then
   echo "The Scarlett is set to $rate Hz. If you hear nothing, open Audio MIDI Setup, choose the Scarlett, pick 48,000 Hz, then quit and reopen the amp."; exit 0

@@ -1,14 +1,16 @@
-//! The sound of vguitar: guitar -> acoustic amp -> delay -> reverb -> output.
+//! The sound of vguitar: guitar -> acoustic amp -> chorus -> delay -> reverb -> output.
 //!
 //! This crate knows nothing about windows, plugins or audio devices. It takes
 //! one mono guitar signal and returns stereo, one sample at a time.
 
 mod amp;
+mod chorus;
 mod delay;
 mod filter;
 mod reverb;
 
 use amp::Amp;
+use chorus::Chorus;
 use delay::Delay;
 use reverb::Reverb;
 
@@ -23,6 +25,12 @@ pub struct Settings {
     pub bass_db: f32,
     pub mid_db: f32,
     pub treble_db: f32,
+
+    pub chorus_on: bool,
+    pub chorus_hz: f32,
+    pub chorus_depth: f32,
+    pub chorus_mix: f32,
+    pub chorus_width: f32,
 
     pub delay_on: bool,
     pub delay_ms: f32,
@@ -47,6 +55,11 @@ impl Default for Settings {
             bass_db: 0.0,
             mid_db: 0.0,
             treble_db: 0.0,
+            chorus_on: false,
+            chorus_hz: 0.8,
+            chorus_depth: 0.5,
+            chorus_mix: 0.5,
+            chorus_width: 0.5,
             delay_on: true,
             delay_ms: 380.0,
             repeats: 0.3,
@@ -91,6 +104,7 @@ pub struct Engine {
     input: Glide,
     output: Glide,
     amp: Amp,
+    chorus: Chorus,
     delay: Delay,
     reverb: Reverb,
 }
@@ -102,6 +116,7 @@ impl Engine {
             input: Glide::new(db(s.input_db), 20.0, sample_rate),
             output: Glide::new(db(s.output_db), 20.0, sample_rate),
             amp: Amp::new(sample_rate, s),
+            chorus: Chorus::new(sample_rate, s),
             delay: Delay::new(sample_rate, s),
             reverb: Reverb::new(sample_rate, s),
         }
@@ -112,6 +127,7 @@ impl Engine {
         self.input.set(db(s.input_db));
         self.output.set(db(s.output_db));
         self.amp.set(s);
+        self.chorus.set(s);
         self.delay.set(s);
         self.reverb.set(s);
     }
@@ -120,7 +136,8 @@ impl Engine {
         // A bad sample from a host would otherwise circulate in the reverb forever.
         let guitar = if guitar.is_finite() { guitar.clamp(-8.0, 8.0) } else { 0.0 };
         let x = self.amp.process(guitar * self.input.next());
-        let (l, r) = self.delay.process(x);
+        let (l, r) = self.chorus.process(x);
+        let (l, r) = self.delay.process(l, r);
         let (l, r) = self.reverb.process(l, r);
         let g = self.output.next();
         (ceiling(l * g), ceiling(r * g))

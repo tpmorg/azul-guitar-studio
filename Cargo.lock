@@ -2384,7 +2384,7 @@ dependencies = [
  "truce-clap",
  "truce-core",
  "truce-egui",
- "truce-font",
+ "truce-params",
  "truce-standalone",
  "truce-test",
  "truce-vst3",

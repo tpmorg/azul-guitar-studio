@@ -33,6 +33,12 @@ impl Biquad {
         self.load([k, -2.0 * k, k], [1.0 + al, -2.0 * c, 1.0 - al]);
     }
 
+    pub fn low_pass(&mut self, freq: f32, q: f32, sr: f32) {
+        let (c, al) = Self::angle(freq, q, sr);
+        let k = (1.0 - c) / 2.0;
+        self.load([k, 2.0 * k, k], [1.0 + al, -2.0 * c, 1.0 - al]);
+    }
+
     /// Rings at `freq`; peak gain is 1.
     pub fn band_pass(&mut self, freq: f32, q: f32, sr: f32) {
         let (c, al) = Self::angle(freq, q, sr);
@@ -72,6 +78,34 @@ impl Biquad {
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+}
+
+/// One-pole, one-zero filter. Flat below its first corner; above the second it
+/// settles at a gain of `to / from`. Swapping the corners undoes it exactly.
+#[derive(Clone, Copy)]
+pub struct Tilt {
+    b0: f32,
+    b1: f32,
+    a1: f32,
+    z: f32,
+}
+
+impl Tilt {
+    pub fn new(from: f32, to: f32, sr: f32) -> Self {
+        let (n, d) = (1.0 / (PI * (from / sr).min(0.49)).tan(), 1.0 / (PI * (to / sr).min(0.49)).tan());
+        Self { b0: (1.0 + n) / (1.0 + d), b1: (1.0 - n) / (1.0 + d), a1: (1.0 - d) / (1.0 + d), z: 0.0 }
+    }
+
+    pub fn low_pass(freq: f32, sr: f32) -> Self {
+        let d = 1.0 / (PI * (freq / sr).min(0.49)).tan();
+        Self { b0: 1.0 / (1.0 + d), b1: 1.0 / (1.0 + d), a1: (1.0 - d) / (1.0 + d), z: 0.0 }
+    }
+
+    pub fn process(&mut self, x: f32) -> f32 {
+        let y = self.b0 * x + self.z;
+        self.z = self.b1 * x - self.a1 * y;
         y
     }
 }

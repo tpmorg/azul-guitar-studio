@@ -69,17 +69,17 @@ impl Delay {
         self.send.set(f32::from(u8::from(s.delay_on)));
     }
 
-    pub fn process(&mut self, x: f32) -> (f32, f32) {
+    pub fn process(&mut self, in_l: f32, in_r: f32) -> (f32, f32) {
         let ms = self.sr / 1000.0;
         let t = self.time.next();
         // `- 1.0` because the read happens before this sample is written.
         let l = self.left.read(t * ms - 1.0);
         let r = self.right.read((t + RIGHT_OFFSET_MS) * ms - 1.0);
         let fb = self.repeats.next();
-        let input = x * self.send.next();
-        self.left.write(input + self.soften[0].process(l) * fb);
-        self.right.write(input + self.soften[1].process(r) * fb);
+        let send = self.send.next();
+        self.left.write(in_l * send + self.soften[0].process(l) * fb);
+        self.right.write(in_r * send + self.soften[1].process(r) * fb);
         let mix = self.mix.next();
-        (x + l * mix, x + r * mix)
+        (in_l + l * mix, in_r + r * mix)
     }
 }

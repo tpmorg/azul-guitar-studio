@@ -41,6 +41,17 @@ pub struct VguitarParams {
     #[param(id = 14, name = "Treble", group = "Amp", range = "linear(-12, 12)", default = 0.0, unit = "dB")]
     pub treble: FloatParam,
 
+    #[param(id = 40, name = "Chorus On", group = "Chorus", default = false)]
+    pub chorus_on: BoolParam,
+    #[param(id = 41, name = "Chorus Rate", group = "Chorus", range = "log(0.3, 3.5)", default = 0.8, unit = "Hz", format = "slow_hz")]
+    pub chorus_rate: FloatParam,
+    #[param(id = 42, name = "Chorus Depth", group = "Chorus", range = "linear(0, 1)", default = 0.5, unit = "%")]
+    pub chorus_depth: FloatParam,
+    #[param(id = 43, name = "Chorus Mix", group = "Chorus", range = "linear(0, 1)", default = 0.5, unit = "%")]
+    pub chorus_mix: FloatParam,
+    #[param(id = 44, name = "Chorus Width", group = "Chorus", range = "linear(0, 1)", default = 0.5, unit = "%")]
+    pub chorus_width: FloatParam,
+
     #[param(id = 20, name = "Delay On", group = "Delay", default = true)]
     pub delay_on: BoolParam,
     #[param(id = 21, name = "Delay Time", group = "Delay", range = "log(20, 1200)", default = 380.0, unit = "ms")]
@@ -72,6 +83,11 @@ pub struct VguitarParams {
 }
 
 impl VguitarParams {
+    /// The toolkit rounds Hz to whole numbers, which hides most of this knob.
+    fn slow_hz(&self, hz: f64) -> String {
+        format!("{hz:.2} Hz")
+    }
+
     fn settings(&self) -> Settings {
         let v = |p: &FloatParam| p.raw_target() as f32;
         Settings {
@@ -82,6 +98,11 @@ impl VguitarParams {
             bass_db: v(&self.bass),
             mid_db: v(&self.mid),
             treble_db: v(&self.treble),
+            chorus_on: self.chorus_on.value(),
+            chorus_hz: v(&self.chorus_rate),
+            chorus_depth: v(&self.chorus_depth),
+            chorus_mix: v(&self.chorus_mix),
+            chorus_width: v(&self.chorus_width),
             delay_on: self.delay_on.value(),
             delay_ms: v(&self.time),
             repeats: v(&self.repeats),
@@ -113,6 +134,21 @@ impl PluginLogic for Vguitar {
     type Params = VguitarParams;
     type DspState = State;
 
+    /// The app gets a second layout with the same stereo pair on outputs 1-2
+    /// and 3-4, so that an interface like the Scarlett 4i4 plays it from the
+    /// speakers and the headphone jack alike. DAWs only see plain stereo.
+    fn bus_layouts() -> Vec<BusLayout> {
+        let mut layouts = vec![BusLayout::stereo()];
+        if cfg!(not(any(feature = "clap", feature = "vst3"))) {
+            layouts.push(
+                BusLayout::new()
+                    .with_input("Guitar", ChannelConfig::Stereo)
+                    .with_output("Both pairs", ChannelConfig::Custom(4)),
+            );
+        }
+        layouts
+    }
+
     fn reset(state: &mut State, params: &VguitarParams, config: &AudioConfig) {
         state.sample_rate = config.sample_rate;
         state.engine = Engine::new(config.sample_rate as f32, &params.settings());
@@ -143,8 +179,9 @@ impl PluginLogic for Vguitar {
             peak = peak.max(x.abs());
             let (l, r) = state.engine.process(x);
             if outputs >= 2 {
-                buffer.output(0)[i] = l;
-                buffer.output(1)[i] = r;
+                for ch in 0..outputs {
+                    buffer.output(ch)[i] = if ch % 2 == 0 { l } else { r };
+                }
             } else if outputs == 1 {
                 buffer.output(0)[i] = (l + r) * 0.5;
             }
@@ -165,7 +202,7 @@ impl PluginLogic for Vguitar {
     fn editor(params: Arc<VguitarParams>) -> Box<dyn Editor> {
         EguiEditor::new(params, window::SIZE, window::draw)
             .with_visuals(truce_egui::theme::dark())
-            .with_font(truce_font::JETBRAINS_MONO)
+            .with_font(window::TEXT_FONT)
             .into_editor()
     }
 }
@@ -200,6 +237,19 @@ mod tests {
         assertions::assert_no_nans(&result);
     }
 
+    #[test]
+    fn four_outputs_carry_the_same_stereo_pair_twice() {
+        let out = driver!(Plugin)
+            .channels(4)
+            .duration(Duration::from_millis(500))
+            .input(InputSource::Constant(0.3))
+            .run()
+            .output;
+        assert_eq!(out.len(), 4);
+        assert!(out[0] == out[2] && out[1] == out[3], "the pairs differ");
+        assert!(out[0] != out[1], "left and right are the same");
+    }
+
     /// Run with `cargo test --features rt-paranoid`; allocating memory while
     /// playing can cause dropouts.
     #[test]
@@ -210,5 +260,17 @@ mod tests {
                 .input(InputSource::Constant(0.3))
                 .run();
         });
+    }
+
+    /// Draws the window to a picture to look at:
+    /// `cargo test -- --ignored`, then open target/screenshots/window.png.
+    /// It always "fails", because there is no older picture to compare with.
+    #[test]
+    #[ignore = "makes a picture instead of checking anything"]
+    fn picture() {
+        truce_test::screenshot!(Plugin, "target/window.png")
+            .set_param(P::ChorusOn, 1.0)
+            .set_param(P::DelayOn, 0.0)
+            .run();
     }
 }

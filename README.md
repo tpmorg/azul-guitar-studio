@@ -1,6 +1,6 @@
 # azul-guitar-studio
 
-An acoustic amp, delay and reverb for a guitar with a built-in pickup, written
+An acoustic amp, chorus, delay and reverb for a guitar with a built-in pickup, written
 in Rust. It is a small, focused alternative to big amp simulators: one signal
 path, one window, no menus of models. It is built around a nylon or
 acoustic-style guitar with a piezo pickup, plugged into an audio interface.
@@ -21,7 +21,7 @@ The app and plugin are currently named `vguitar`. The same code builds as:
 
 ## How the sound works
 
-    guitar (mono) -> input level -> amp -> delay -> reverb -> output level -> safety limit -> stereo out
+    guitar (mono) -> input level -> amp -> chorus -> delay -> reverb -> output level -> safety limit -> stereo out
 
 Everything runs one sample at a time in 32-bit float, at whatever sample rate
 the device or DAW uses.
@@ -40,6 +40,21 @@ sounds bright and slightly plasticky. The amp works against that in four steps:
 **Body** controls steps 2 and 3 together. The resonances are typical
 textbook-style values, not measurements of a real guitar, and this is not a
 model of any specific amp.
+
+### Chorus (`dsp/src/chorus.rs`)
+
+Modelled on how the first Boss choruses work, the CE-1 and the CE-2. It is
+independent code based on published measurements, not a circuit simulation, and
+has not been compared with a real pedal. Boss does not endorse it.
+
+- **Delay:** a copy of the guitar about 4.65 ms late. A triangle wave, 0.3 to
+  3.5 Hz, sweeps that from about 3.6 to 6 ms at full depth.
+- **Tone:** treble is boosted by about 15 dB before the delay and cut by the
+  same amount after it, with a soft limit in between and steep 6.6 kHz filters
+  on both sides. That makes the copy darker and slightly rounded.
+- **Mix:** 50% is the pedal, with equal parts guitar and copy.
+- **Width:** 0% is one shared output like the CE-2. 100% puts the guitar on the
+  left and the copy on the right, like the CE-1 in stereo.
 
 ### Delay (`dsp/src/delay.rs`)
 
@@ -86,6 +101,11 @@ an original design, not a copy of any product.
 | 12 | Bass | -12 to 12 dB | 0 dB |
 | 13 | Mid | -12 to 12 dB | 0 dB |
 | 14 | Treble | -12 to 12 dB | 0 dB |
+| 40 | Chorus On | on / off | off |
+| 41 | Chorus Rate | 0.3 to 3.5 Hz (log) | 0.8 Hz |
+| 42 | Chorus Depth | 0 to 100 % | 50 % |
+| 43 | Chorus Mix | 0 to 100 % | 50 % |
+| 44 | Chorus Width | 0 to 100 % | 50 % |
 | 20 | Delay On | on / off | on |
 | 21 | Delay Time | 20 to 1200 ms (log) | 380 ms |
 | 22 | Delay Repeats | 0 to 90 % | 30 % |
@@ -108,7 +128,8 @@ will load the wrong values.
 | `dsp/examples/render.rs` | Runs a WAV file, or a built-in demo, through the sound code. |
 | `dsp/tests/sound.rs` | Tests of the sound itself. |
 | `src/lib.rs` | Parameters, and the audio callback that feeds the sound code. |
-| `src/window.rs` | The window, drawn with egui. |
+| `src/window.rs` | The window, drawn with egui to look like a 1980 stereo receiver. |
+| `assets/fonts/` | Barlow and Michroma, under the SIL Open Font License. |
 | `src/main.rs` | Starts the standalone app. |
 | `truce.toml` | Plugin names and IDs. |
 | `run.sh` | Builds and opens the app. |
@@ -150,9 +171,12 @@ It isn't in git; make it with:
     osacompile -o "Play Guitar.app" launcher.applescript
 
 Keep it in this folder and use an alias for the Dock or Desktop. Its settings
-are in `launch.sh`. For another interface, change `DEVICE` there. Sound goes to
-outputs 3-4, the 4i4's headphone jack; for speakers on outputs 1-2, change
-`--output-channels`.
+are in `launch.sh`. For another interface, change `DEVICE` there. It uses
+`--bus-layout 1`, which plays the same stereo sound on outputs 1-2 and 3-4, so
+speakers and the 4i4's headphone jack both work.
+
+After a rebuild, macOS may ask for microphone access again. Click Allow, then
+quit and reopen the app once: it can stay silent if it started before that.
 
 ### Plugins
 
@@ -166,7 +190,7 @@ In a terminal with the `export` lines above set:
     cargo run --release -p vguitar-dsp --example render -- demo out.wav shimmer
 
 Use a WAV path in place of `demo` to process a recording. The last word is one
-of `clean`, `room`, `hall` or `shimmer`.
+of `clean`, `room`, `hall`, `shimmer` or `chorus`.
 
 ## Test
 
@@ -189,7 +213,8 @@ memory use while playing.
 
 This project is open source under the [MIT licence](LICENSE).
 
-The libraries it uses keep their own licences. truce, the app and plugin
+The fonts in `assets/fonts/` are under the SIL Open Font License, included
+there. The libraries it uses keep their own licences. truce, the app and plugin
 toolkit, is under [its own licence](https://github.com/truce-audio/truce/blob/main/LICENSE):
 MIT or Apache-2.0, with a restriction on offering truce itself to other
 developers as a commercial framework or service. Making and selling plugins

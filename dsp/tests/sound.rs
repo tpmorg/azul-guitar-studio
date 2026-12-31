@@ -3,7 +3,7 @@ use vguitar_dsp::{Engine, Settings};
 const SR: f32 = 48_000.0;
 
 fn dry() -> Settings {
-    Settings { amp_on: false, delay_on: false, delay_mix: 0.0, reverb_on: false, reverb_mix: 0.0, ..Settings::default() }
+    Settings { amp_on: false, chorus_on: false, delay_on: false, delay_mix: 0.0, reverb_on: false, reverb_mix: 0.0, ..Settings::default() }
 }
 
 fn run(sr: f32, s: Settings, secs: f32, input: impl Fn(usize) -> f32) -> Vec<(f32, f32)> {
@@ -89,6 +89,7 @@ fn worst_case_settings_stay_controlled_and_die_away() {
     for sr in [44_100.0, 48_000.0, 96_000.0] {
         let s = Settings {
             input_db: 12.0, output_db: 12.0, amp_on: true, body: 1.0, bass_db: 12.0, mid_db: 12.0, treble_db: 12.0,
+            chorus_on: true, chorus_hz: 3.5, chorus_depth: 1.0, chorus_mix: 0.5, chorus_width: 1.0,
             delay_on: true, delay_ms: 20.0, repeats: 0.9, delay_mix: 1.0,
             reverb_on: true, size: 1.0, decay_s: 20.0, tone_hz: 12_000.0, shimmer: 1.0, reverb_mix: 1.0,
         };
@@ -129,7 +130,7 @@ fn a_bad_sample_does_not_break_the_sound() {
 #[test]
 fn turning_knobs_does_not_click() {
     let a = Settings::default();
-    let b = Settings { body: 1.0, bass_db: 10.0, treble_db: -10.0, size: 0.1, reverb_mix: 0.9, delay_mix: 0.8, delay_ms: 700.0, shimmer: 0.8, amp_on: false, ..a };
+    let b = Settings { body: 1.0, bass_db: 10.0, treble_db: -10.0, size: 0.1, reverb_mix: 0.9, delay_mix: 0.8, delay_ms: 700.0, shimmer: 0.8, chorus_on: true, chorus_depth: 1.0, chorus_width: 1.0, amp_on: false, ..a };
     let mut e = Engine::new(SR, &a);
     let input = sine(110.0, 0.2);
     let (mut last, mut worst) = (0.0f32, 0.0f32);
@@ -143,4 +144,69 @@ fn turning_knobs_does_not_click() {
     }
     println!("largest jump {worst}");
     assert!(worst < 0.05, "{worst}");
+}
+
+/// Only the delayed copy, on the right, with the guitar alone on the left.
+fn copy_only() -> Settings {
+    Settings { chorus_on: true, chorus_mix: 0.5, chorus_width: 1.0, chorus_depth: 0.0, ..dry() }
+}
+
+#[test]
+fn chorus_copy_is_as_late_and_as_dark_as_the_pedal() {
+    for sr in [44_100.0, 48_000.0, 192_000.0] {
+        let out = run(sr, copy_only(), 0.05, |n| if n == 0 { 0.1 } else { 0.0 });
+        let peak = (0..out.len()).max_by(|a, b| out[*a].1.abs().total_cmp(&out[*b].1.abs())).unwrap();
+        let ms = peak as f32 / sr * 1000.0;
+        println!("{sr} Hz: copy arrives after {ms:.2} ms");
+        assert!((4.6..4.95).contains(&ms), "{ms}");
+    }
+    let level = |hz| to_db(rms_right(&run(SR, copy_only(), 0.5, sine(hz, 0.05))[4800..]) / (0.05 / 2f32.sqrt()));
+    for (hz, low, high) in [(100.0, -0.5, 0.5), (1000.0, -1.0, 1.0), (3000.0, -3.0, 2.0), (12_000.0, -90.0, -25.0)] {
+        println!("{hz} Hz: {:.1} dB", level(hz));
+        assert!((low..high).contains(&level(hz)), "{hz} Hz: {}", level(hz));
+    }
+}
+
+fn rms_right(x: &[(f32, f32)]) -> f32 {
+    (x.iter().map(|(_, r)| r * r).sum::<f32>() / x.len() as f32).sqrt()
+}
+
+#[test]
+fn chorus_bends_the_pitch_at_the_rate_on_the_knob() {
+    let s = Settings { chorus_hz: 1.0, chorus_depth: 1.0, ..copy_only() };
+    let out = run(SR, s, 4.0, sine(1000.0, 0.1));
+    // Pitch over time, from the spacing of upward zero crossings.
+    let r: Vec<f32> = out.iter().map(|x| x.1).collect();
+    let mut cross = Vec::new();
+    for n in 48_000..r.len() {
+        if r[n - 1] < 0.0 && r[n] >= 0.0 {
+            cross.push(n as f32 - r[n] / (r[n] - r[n - 1]));
+        }
+    }
+    let cents: Vec<f32> = cross.windows(11).map(|w| 1200.0 * (SR * 10.0 / (w[10] - w[0]) / 1000.0).log2()).collect();
+    let (lo, hi) = cents.iter().fold((0.0f32, 0.0f32), |(a, b), c| (a.min(*c), b.max(*c)));
+    println!("bends {lo:.1} to {hi:.1} cents");
+    assert!(hi > 5.0 && hi < 15.0 && lo < -5.0 && lo > -15.0);
+    let mut turns = 0;
+    let mut up = cents[0] > 0.0;
+    for c in &cents {
+        if (up && *c < -2.0) || (!up && *c > 2.0) {
+            up = !up;
+            turns += 1;
+        }
+    }
+    // Three seconds at 1 Hz is three full cycles, so about six turns.
+    assert!((5..=7).contains(&turns), "{turns}");
+}
+
+#[test]
+fn chorus_keeps_the_volume_about_the_same() {
+    let input = |n: usize| [110.0, 247.0, 392.0, 988.0].iter().map(|f| sine(*f, 0.05)(n)).sum::<f32>();
+    let plain = rms(&run(SR, dry(), 4.0, input));
+    for width in [0.0, 0.5, 1.0] {
+        let s = Settings { chorus_on: true, chorus_width: width, ..dry() };
+        let change = to_db(rms(&run(SR, s, 4.0, input)) / plain);
+        println!("width {width}: {change:.1} dB");
+        assert!(change.abs() < 2.5, "{change}");
+    }
 }

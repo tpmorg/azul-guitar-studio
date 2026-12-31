@@ -30,7 +30,7 @@ vguitar-dsp = { path = "dsp" }
 truce = "7.0"
 truce-core = "7.0"
 truce-egui = "7.0"
-truce-font = "7.0"
+truce-params = "7.0"
 egui = "0.37"
 truce-clap = { version = "7.0", optional = true }
 truce-vst3 = { version = "7.0", optional = true }
