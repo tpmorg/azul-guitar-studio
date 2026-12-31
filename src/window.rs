@@ -20,13 +20,13 @@ use truce_params::Params;
 
 type Ctx = PluginContext<VguitarParams>;
 
-pub const SIZE: (u32, u32) = (1230, 428);
+pub const SIZE: (u32, u32) = (1230, 456);
 pub const TEXT_FONT: &[u8] = include_bytes!("../assets/fonts/Barlow-Medium.ttf");
 const WIDE_FONT: &[u8] = include_bytes!("../assets/fonts/Michroma-Regular.ttf");
 
 const WOOD_W: f32 = 22.0;
-const INK: Color32 = Color32::from_rgb(38, 38, 40);
-const INK_SOFT: Color32 = Color32::from_rgb(92, 92, 94);
+const INK: Color32 = Color32::from_rgb(28, 36, 48);
+const INK_SOFT: Color32 = Color32::from_rgb(78, 90, 106);
 const GLOW: Color32 = Color32::from_rgb(120, 236, 226);
 const GLOW_DIM: Color32 = Color32::from_rgb(22, 50, 52);
 const HOT: Color32 = Color32::from_rgb(255, 112, 78);
@@ -34,9 +34,10 @@ const HOT_DIM: Color32 = Color32::from_rgb(58, 28, 24);
 const GLASS: Color32 = Color32::from_rgb(9, 11, 13);
 const LAMP: Color32 = Color32::from_rgb(255, 92, 60);
 
-/// 0 is black and 1 is white.
-fn grey(v: f32) -> Color32 {
-    Color32::from_gray((v.clamp(0.0, 1.0) * 255.0) as u8)
+/// Steel with a cool blue cast. 0 is black and 1 is nearly white.
+fn steel(v: f32) -> Color32 {
+    let part = |tint: f32| ((v * tint).clamp(0.0, 1.0) * 255.0) as u8;
+    Color32::from_rgb(part(0.94), part(0.98), part(1.03))
 }
 
 fn text(p: &Painter, at: Pos2, align: Align2, words: &str, size: f32, color: Color32) {
@@ -85,7 +86,7 @@ fn grain(n: u32) -> f32 {
 }
 
 fn case(p: &Painter, all: Rect) {
-    fade(p, all, grey(0.83), grey(0.70));
+    fade(p, all, steel(0.83), steel(0.70));
     for n in 0..(all.height() * 2.0) as u32 {
         let y = all.top() + n as f32 * 0.5;
         let g = grain(n);
@@ -124,12 +125,12 @@ fn point(center: Pos2, angle: f32, radius: f32) -> Pos2 {
 /// A turned metal disc: bright where it catches the light, darker between.
 fn disc(p: &Painter, c: Pos2, r: f32, light: f32, contrast: f32) {
     let mut m = Mesh::default();
-    m.colored_vertex(c, grey(light));
+    m.colored_vertex(c, steel(light));
     let steps = 96;
     for n in 0..=steps {
         let a = n as f32 / steps as f32 * TAU;
         let shine = (2.0 * (a + PI * 0.27)).cos().powi(3);
-        m.colored_vertex(point(c, a, r), grey(light + contrast * shine));
+        m.colored_vertex(point(c, a, r), steel(light + contrast * shine));
     }
     for n in 1..=steps {
         m.add_triangle(0, n, n + 1);
@@ -197,14 +198,14 @@ fn knob(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, c: Pos2, r: f32, id: P, l
         p.circle_filled(c + vec2(1.2, 3.2), r + spread - 1.0, Color32::from_black_alpha(20));
     }
     // Knurled edge, bevel and face.
-    p.circle_filled(c, r, grey(0.30));
+    p.circle_filled(c, r, steel(0.30));
     let ridges = (r * 2.6) as usize;
     for n in 0..ridges {
         let a = n as f32 / ridges as f32 * TAU;
         let lit = 0.48 + 0.34 * (a + PI * 0.75).cos().max(-0.7);
-        p.line_segment([point(c, a, r - 3.5), point(c, a, r - 0.3)], Stroke::new(1.0, grey(lit)));
+        p.line_segment([point(c, a, r - 3.5), point(c, a, r - 0.3)], Stroke::new(1.0, steel(lit)));
     }
-    p.circle_filled(c, r - 3.2, grey(0.46));
+    p.circle_filled(c, r - 3.2, steel(0.46));
     disc(p, c, r - 4.0, 0.80, 0.17);
     for n in 1..=(r / 6.0) as usize {
         p.circle_stroke(c, n as f32 * 5.0, Stroke::new(0.5, Color32::from_black_alpha(16)));
@@ -213,11 +214,11 @@ fn knob(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, c: Pos2, r: f32, id: P, l
         p.circle_stroke(c, r + 0.5, Stroke::new(1.5, LAMP));
     }
     if !lit {
-        p.circle_filled(c, r, Color32::from_rgba_unmultiplied(178, 178, 180, 120));
+        p.circle_filled(c, r, Color32::from_rgba_unmultiplied(169, 176, 186, 120));
     }
     let a = FROM + SWEEP * value;
     p.line_segment([point(c, a, r * 0.42), point(c, a, r - 4.5)], Stroke::new(if r > 35.0 { 3.2 } else { 2.6 }, INK));
-    let (ink, soft) = if lit { (INK, grey(0.22)) } else { (grey(0.42), grey(0.42)) };
+    let (ink, soft) = if lit { (INK, steel(0.22)) } else { (steel(0.42), steel(0.42)) };
     text(p, c + vec2(0.0, r + 10.0), Align2::CENTER_TOP, label, 12.0, ink);
     text(p, c + vec2(0.0, r + 24.0), Align2::CENTER_TOP, &ctx.format_param(u32::from(id)), 12.5, soft);
 }
@@ -239,12 +240,12 @@ fn button(ui: &mut Ui, r: Rect, name: &str, on: bool) -> bool {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     let p = ui.painter();
-    p.rect_filled(r.expand(1.8), 3.0, grey(0.22));
+    p.rect_filled(r.expand(1.8), 3.0, steel(0.22));
     if on {
-        fade(p, r, grey(0.58), grey(0.74));
+        fade(p, r, steel(0.58), steel(0.74));
         p.hline(r.x_range(), r.top() + 0.5, Stroke::new(1.5, Color32::from_black_alpha(90)));
     } else {
-        fade(p, r, grey(0.95), grey(0.70));
+        fade(p, r, steel(0.95), steel(0.70));
         p.hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, Color32::WHITE));
     }
     if hit.hovered() {
@@ -320,21 +321,21 @@ fn meter(ui: &Ui, ctx: &Ctx, id: P, name: &str, r: Rect) {
 
 fn display(ui: &Ui, ctx: &Ctx, touched: &Touched, r: Rect) {
     let p = ui.painter();
-    p.rect_filled(r.expand(4.0), 5.0, grey(0.36));
-    p.rect_filled(r.expand(2.5), 4.0, grey(0.12));
+    p.rect_filled(r.expand(4.0), 5.0, steel(0.36));
+    p.rect_filled(r.expand(2.5), 4.0, steel(0.12));
     p.rect_filled(r, 2.0, GLASS);
 
     let left = r.left() + 34.0;
     let bars = 495.0;
     for (n, (id, name)) in [(P::MeterIn, "IN"), (P::MeterLeft, "L"), (P::MeterRight, "R")].into_iter().enumerate() {
-        let gap = if n == 0 { 0.0 } else { 14.0 };
-        let y = r.top() + 13.0 + n as f32 * 16.0 + gap;
-        meter(ui, ctx, id, name, Rect::from_min_size(pos2(left, y), vec2(bars, 10.0)));
+        let gap = if n == 0 { 0.0 } else { 19.0 };
+        let y = r.top() + 20.0 + n as f32 * 21.0 + gap;
+        meter(ui, ctx, id, name, Rect::from_min_size(pos2(left, y), vec2(bars, 13.0)));
     }
     let p = ui.painter();
     for m in MARKS {
         let x = left + bars * place(m);
-        text(p, pos2(x, r.top() + 33.0), Align2::CENTER_CENTER, &format!("{:.0}", m.abs()), 9.5, GLOW.gamma_multiply(0.65));
+        text(p, pos2(x, r.top() + 46.5), Align2::CENTER_CENTER, &format!("{:.0}", m.abs()), 9.5, GLOW.gamma_multiply(0.65));
     }
 
     let split = left + bars + 22.0;
@@ -344,7 +345,7 @@ fn display(ui: &Ui, ctx: &Ctx, touched: &Touched, r: Rect) {
         Some((n, v)) => (n.as_str(), v.as_str()),
         None => ("STEREO", "READY"),
     };
-    text(p, pos2(mid, r.top() + 18.0), Align2::CENTER_CENTER, name, 11.5, GLOW.gamma_multiply(0.8));
+    text(p, pos2(mid, r.top() + 30.0), Align2::CENTER_CENTER, name, 11.5, GLOW.gamma_multiply(0.8));
     p.text(pos2(mid, r.center().y + 9.0), Align2::CENTER_CENTER, value, wide(ui.ctx(), 19.0), GLOW);
     // A faint reflection across the glass.
     fade(p, Rect::from_min_max(r.min, pos2(r.right(), r.top() + r.height() * 0.42)), Color32::from_white_alpha(16), Color32::from_white_alpha(3));
@@ -357,15 +358,17 @@ pub fn draw(ui: &mut Ui, ctx: &Ctx) {
     case(ui.painter(), all);
     let mut touched = Touched::default();
 
-    // Name and guitar input.
-    let big = wide(ui.ctx(), 23.0);
-    let small = wide(ui.ctx(), 7.5);
-    ui.painter().text(at(42.0, 16.0), Align2::LEFT_TOP, "AZUL", big, INK);
-    ui.painter().text(at(43.0, 48.0), Align2::LEFT_TOP, "GUITAR STUDIO", small, INK_SOFT);
-    text(ui.painter(), at(98.0, 122.0), Align2::CENTER_CENTER, "GUITAR IN", 11.0, INK_SOFT);
+    // Name and guitar input. Asking for the wide font once first means the
+    // name never shows in the plain one.
+    wide(ui.ctx(), 1.0);
+    let big = wide(ui.ctx(), 28.0);
+    let small = wide(ui.ctx(), 9.8);
+    ui.painter().text(at(41.5, 18.0), Align2::LEFT_TOP, "AZUL", big, INK);
+    ui.painter().text(at(43.0, 57.0), Align2::LEFT_TOP, "GUITAR STUDIO", small, INK_SOFT);
+    text(ui.painter(), at(96.0, 149.0), Align2::CENTER_CENTER, "GUITAR IN", 11.0, INK_SOFT);
     let source = (ctx.get_param(P::Source) * 2.0).round() as usize;
     for (n, name) in ["1", "2", "1+2"].into_iter().enumerate() {
-        let r = Rect::from_min_size(at(44.0 + n as f32 * 38.0, 75.0), vec2(28.0, 14.0));
+        let r = Rect::from_min_size(at(44.0 + n as f32 * 38.0, 107.0), vec2(28.0, 14.0));
         lamp(ui.painter(), r.center_top() - vec2(0.0, 8.0), n == source);
         if button(ui, r, name, n == source) {
             set(ctx, P::Source, n as f64 / 2.0);
@@ -374,36 +377,36 @@ pub fn draw(ui: &mut Ui, ctx: &Ctx) {
     }
 
     // Everything with a knob comes before the display, which shows its value.
-    knob(ui, ctx, &mut touched, at(1028.0, 52.0), 25.0, P::Input, "INPUT", "Input level", true);
-    knob(ui, ctx, &mut touched, at(1134.0, 52.0), 36.0, P::Output, "VOLUME", "Volume", true);
+    knob(ui, ctx, &mut touched, at(1028.0, 62.0), 25.0, P::Input, "INPUT", "Input level", true);
+    knob(ui, ctx, &mut touched, at(1134.0, 64.0), 36.0, P::Output, "VOLUME", "Volume", true);
 
-    groove(ui.painter(), at(36.0, 136.0), at(1194.0, 136.0));
-    section(ui, ctx, &mut touched, at(42.0, 150.0), "AMP", P::AmpOn, 82.0, &[
+    groove(ui.painter(), at(36.0, 164.0), at(1194.0, 164.0));
+    section(ui, ctx, &mut touched, at(42.0, 178.0), "AMP", P::AmpOn, 82.0, &[
         Knob(P::Body, "BODY"),
         Knob(P::Bass, "BASS"),
         Knob(P::Mid, "MID"),
         Knob(P::Treble, "TREBLE"),
     ]);
-    groove(ui.painter(), at(479.0, 148.0), at(479.0, 262.0));
-    section(ui, ctx, &mut touched, at(498.0, 150.0), "SYNTH", P::SynthOn, 82.0, &[
+    groove(ui.painter(), at(479.0, 176.0), at(479.0, 290.0));
+    section(ui, ctx, &mut touched, at(498.0, 178.0), "SYNTH", P::SynthOn, 82.0, &[
         Knob(P::SynthBlend, "BLEND"),
         Knob(P::SynthSwell, "SWELL"),
     ]);
-    groove(ui.painter(), at(741.0, 148.0), at(741.0, 262.0));
-    section(ui, ctx, &mut touched, at(760.0, 150.0), "CHORUS", P::ChorusOn, 82.0, &[
+    groove(ui.painter(), at(741.0, 176.0), at(741.0, 290.0));
+    section(ui, ctx, &mut touched, at(760.0, 178.0), "CHORUS", P::ChorusOn, 82.0, &[
         Knob(P::ChorusRate, "RATE"),
         Knob(P::ChorusDepth, "DEPTH"),
         Knob(P::ChorusMix, "MIX"),
         Knob(P::ChorusWidth, "WIDTH"),
     ]);
-    groove(ui.painter(), at(36.0, 274.0), at(1194.0, 274.0));
-    section(ui, ctx, &mut touched, at(42.0, 288.0), "DELAY", P::DelayOn, 122.0, &[
+    groove(ui.painter(), at(36.0, 302.0), at(1194.0, 302.0));
+    section(ui, ctx, &mut touched, at(42.0, 316.0), "DELAY", P::DelayOn, 122.0, &[
         Knob(P::Time, "TIME"),
         Knob(P::Repeats, "REPEATS"),
         Knob(P::DelayMix, "MIX"),
     ]);
-    groove(ui.painter(), at(486.0, 286.0), at(486.0, 400.0));
-    section(ui, ctx, &mut touched, at(505.0, 288.0), "REVERB", P::ReverbOn, 122.0, &[
+    groove(ui.painter(), at(486.0, 314.0), at(486.0, 428.0));
+    section(ui, ctx, &mut touched, at(505.0, 316.0), "REVERB", P::ReverbOn, 122.0, &[
         Knob(P::Size, "SIZE"),
         Knob(P::Decay, "DECAY"),
         Knob(P::Tone, "TONE"),
@@ -411,7 +414,7 @@ pub fn draw(ui: &mut Ui, ctx: &Ctx) {
         Knob(P::ReverbMix, "MIX"),
     ]);
 
-    display(ui, ctx, &touched, Rect::from_min_max(at(178.0, 18.0), at(964.0, 114.0)));
+    display(ui, ctx, &touched, Rect::from_min_max(at(190.0, 24.0), at(964.0, 142.0)));
     // The meters move on their own, so keep drawing.
     ui.ctx().request_repaint();
 }
