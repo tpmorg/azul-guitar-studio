@@ -113,19 +113,20 @@ an original design, not a copy of any product.
 
 ### Looper (`dsp/src/looper.rs`)
 
-One loop with up to 12 layers, each up to 5 minutes, worked like a looper pedal.
-In the app the button is the space bar. The LOOP button in the window does the
-same, and is the only one in the plugin, because DAWs use space themselves.
+One loop with up to 12 layers, each up to 5 minutes. In the app it is worked by
+keys, which the buttons in the window repeat. The plugin has only the buttons,
+because DAWs use the keys themselves.
 
 | Do this | When | What happens |
 | --- | --- | --- |
-| Tap | empty | gets ready, then starts recording with your first note |
-| Tap | ready | calls it off |
-| Tap | recording | ends the loop and plays it |
-| Tap | looping | records a layer on top, for as many rounds as you like |
-| Tap | layering | keeps the layer and goes on looping |
-| Tap | stopped | plays from the top |
-| Esc, STOP, or hold for 0.6 s | any time | stops, and keeps what you were recording |
+| Space, or LOOP | empty | gets ready, then starts recording with your first note |
+| | ready | calls it off |
+| | recording | ends the loop and plays it |
+| | looping or layering | stops, and keeps the layer |
+| | stopped | plays from the top |
+| L, or LAYER | looping | records a layer on top, for as many rounds as you like |
+| | layering | keeps the layer and goes on looping |
+| Esc | recording | ends the loop without playing it |
 
 - **First note:** recording starts when the guitar is clearly louder than what was
   there before, hum included. Turn Input up if soft notes don't start it.
@@ -134,9 +135,6 @@ same, and is the only one in the plugin, because DAWs use space themselves.
 - **Save** writes a 32-bit float stereo WAV that is exactly as long as the loop,
   with the layers mixed together. **Load** reads any WAV, and changes its sample
   rate if needed.
-- **Tap or hold:** a hold starts out looking like a tap. Waiting to find out would
-  make every loop late, so a tap acts at once, and if it turns into a hold, what
-  it started is taken back. A hold never starts a recording or a layer.
 - **Timing:** the Mac says when a key was hit, so a loop ends exactly at the tap,
   even if the window is busy. Loops shorter than a quarter of a second are ignored
   as a slip.
@@ -203,7 +201,7 @@ will load the wrong values.
 | `dsp/tests/` | Tests of the sound itself, and of the looper's timing. |
 | `src/lib.rs` | Parameters, and the audio callback that feeds the sound code. |
 | `src/looper.rs` | Connects the looper to the window, and reads and writes WAV files. |
-| `src/keys.rs` | The space bar and Esc, in the Mac app. |
+| `src/keys.rs` | Space, L and Esc, in the Mac app. |
 | `src/window.rs` | The window, drawn with egui to look like a 1980 stereo receiver. |
 | `assets/fonts/` | Barlow and Michroma, under the SIL Open Font License. |
 | `assets/icon.icns` | The app icon, drawn for this project. |

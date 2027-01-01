@@ -1,11 +1,10 @@
-//! The looper: record, loop, and layer on top, worked by one button like a
-//! looper pedal.
+//! The looper: record, loop, and layer on top.
 //!
-//! - **Tap** goes round: record, loop, layer, loop, layer and so on.
-//! - The first recording waits for the guitar, and starts with the first note.
-//! - **Hold** stops, and so does `stop`. A hold begins like any tap, and a loop can't wait to find out
-//!   which it is without being late. So the tap acts at once, and if it turns out
-//!   to be a hold, what it started is taken back.
+//! - **Tap** goes round: record, loop, stop, play again. The first recording waits
+//!   for the guitar, and starts with the first note.
+//! - **Layer** is a second button. It starts a layer, and keeps it when pressed again.
+//!
+//! Both act the moment they go down, so that nothing is late.
 //!
 //! Loops are recorded after the effects, so changing the tone later doesn't
 //! change them. The reverb that is still ringing when a recording ends belongs to
@@ -22,8 +21,6 @@ pub type Frame = [f32; 2];
 
 pub const MAX_SECONDS: f32 = 300.0;
 pub const MAX_LAYERS: usize = 12;
-/// Keeping the button down this long is a hold.
-pub const HOLD_SECONDS: f32 = 0.6;
 /// Two taps closer than this are a slip, not a loop.
 const SHORTEST: f32 = 0.25;
 /// A tap can be reported this late and still count from when it happened.
@@ -109,11 +106,6 @@ struct Tail {
     left: usize,
 }
 
-struct Down {
-    frames: usize,
-    before: Mode,
-}
-
 enum Change {
     Clear,
     Swap,
@@ -129,7 +121,6 @@ struct Copying {
 #[derive(Clone, Copy)]
 struct Times {
     max: usize,
-    hold: usize,
     shortest: usize,
     latest: usize,
     lead: usize,
@@ -163,7 +154,6 @@ pub struct Looper {
     tail: Tail,
     /// A layer on its way out after undo.
     leaving: Option<(usize, f32)>,
-    down: Option<Down>,
     change: Option<Change>,
     spare: Option<Vec<Frame>>,
     copying: Option<Copying>,
@@ -175,7 +165,6 @@ impl Looper {
         let n = |secs: f32| (secs * sr) as usize;
         let t = Times {
             max: n(MAX_SECONDS),
-            hold: n(HOLD_SECONDS),
             shortest: n(SHORTEST),
             latest: n(LATEST),
             lead: n(LEAD),
@@ -217,7 +206,6 @@ impl Looper {
                 left: 0,
             },
             leaving: None,
-            down: None,
             change: None,
             spare: None,
             copying: None,
@@ -262,25 +250,19 @@ impl Looper {
         matches!(self.mode, Mode::Armed | Mode::Recording | Mode::Layering) || l.count > 1 || swap
     }
 
-    /// The button went down `age` frames ago.
-    pub(crate) fn press(&mut self, age: usize, fx: &Effects, s: &Settings) {
-        if self.down.is_some() {
-            return;
-        }
+    /// The button was tapped `age` frames ago.
+    pub(crate) fn tap(&mut self, age: usize, fx: &Effects, s: &Settings) {
         self.settle();
         let age = age.min(self.t.latest);
-        self.down = Some(Down { frames: age, before: self.mode });
         match self.mode {
             Mode::Empty if self.wait_for_guitar => self.mode = Mode::Armed,
             Mode::Empty => self.record(age),
             Mode::Armed => self.mode = Mode::Empty,
             Mode::Recording => self.close(age, fx, s),
-            Mode::Playing => self.layer(age),
+            Mode::Playing => self.stop(),
             Mode::Layering => {
-                self.loops[self.now].count += 1;
-                self.version += 1;
-                self.mode = Mode::Playing;
-                self.ring_out(fx, s);
+                self.keep_layer(fx, s);
+                self.stop();
             }
             Mode::Stopped => {
                 self.pos = 0;
@@ -290,23 +272,31 @@ impl Looper {
         }
     }
 
-    /// Stops at once. A recording or a layer ends here and is kept.
-    pub(crate) fn stop_now(&mut self, age: usize, fx: &Effects, s: &Settings) {
-        self.down = None;
+    /// The layer button. It only does something while the loop plays.
+    pub(crate) fn tap_layer(&mut self, age: usize, fx: &Effects, s: &Settings) {
+        self.settle();
         match self.mode {
-            Mode::Armed => self.mode = Mode::Empty,
-            Mode::Playing => self.stop(),
-            Mode::Recording | Mode::Layering => {
-                self.press(age, fx, s);
-                self.hold();
-                self.release();
-            }
-            Mode::Empty | Mode::Stopped => {}
+            Mode::Playing => self.layer(age.min(self.t.latest)),
+            Mode::Layering => self.keep_layer(fx, s),
+            _ => {}
         }
     }
 
-    pub fn release(&mut self) {
-        self.down = None;
+    /// Stops without playing. A recording or a layer ends here and is kept.
+    pub(crate) fn stop_now(&mut self, age: usize, fx: &Effects, s: &Settings) {
+        if !matches!(self.mode, Mode::Empty | Mode::Stopped) {
+            self.tap(age, fx, s);
+        }
+        if self.mode == Mode::Playing {
+            self.stop();
+        }
+    }
+
+    fn keep_layer(&mut self, fx: &Effects, s: &Settings) {
+        self.loops[self.now].count += 1;
+        self.version += 1;
+        self.mode = Mode::Playing;
+        self.ring_out(fx, s);
     }
 
     /// Takes away the last layer, or the one being recorded. After a clear or a
@@ -412,7 +402,6 @@ impl Looper {
             _ => {}
         }
         self.tail.on = false;
-        self.down = None;
         self.past.fill([0.0; 2]);
     }
 
@@ -447,12 +436,6 @@ impl Looper {
             _ => {}
         }
 
-        if let Some(d) = &mut self.down {
-            d.frames += 1;
-            if d.frames == self.t.hold {
-                self.hold();
-            }
-        }
         out
     }
 
@@ -493,22 +476,6 @@ impl Looper {
         }
         self.pos = if self.pos + 1 >= l.len { 0 } else { self.pos + 1 };
         out.map(|x| x * self.gain)
-    }
-
-    /// The button has been down too long for a tap: undo what it began, and stop.
-    pub fn hold(&mut self) {
-        let Some(down) = &mut self.down else { return };
-        // It may be reported again later, but it only counts once.
-        down.frames = down.frames.max(self.t.hold);
-        let before = std::mem::replace(&mut down.before, Mode::Stopped);
-        match (before, self.mode) {
-            (Mode::Empty, Mode::Armed | Mode::Recording) => self.mode = Mode::Empty,
-            (Mode::Playing, Mode::Layering) => self.drop_take(),
-            _ => {}
-        }
-        if matches!(self.mode, Mode::Playing | Mode::Layering) {
-            self.stop();
-        }
     }
 
     fn stop(&mut self) {

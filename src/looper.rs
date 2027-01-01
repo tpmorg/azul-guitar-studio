@@ -10,13 +10,13 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use azul_dsp::{Engine, Frame, HOLD_SECONDS, MAX_SECONDS, Mode};
+use azul_dsp::{Engine, Frame, MAX_SECONDS, Mode};
 
 use crate::AzulParams;
 
 enum Ask {
-    Press(Instant),
-    Release(Instant),
+    Tap(Instant),
+    Layer(Instant),
     Stop(Instant),
     Undo,
     Clear,
@@ -90,11 +90,11 @@ impl Default for Link {
 /// For the window and the keyboard.
 impl Link {
     /// The button went down at `when`, which may be a moment ago.
-    pub fn press(&self, when: Instant) {
-        let _ = self.ask.try_send(Ask::Press(when));
+    pub fn tap(&self, when: Instant) {
+        let _ = self.ask.try_send(Ask::Tap(when));
     }
-    pub fn release(&self, when: Instant) {
-        let _ = self.ask.try_send(Ask::Release(when));
+    pub fn layer(&self, when: Instant) {
+        let _ = self.ask.try_send(Ask::Layer(when));
     }
     pub fn stop(&self, when: Instant) {
         let _ = self.ask.try_send(Ask::Stop(when));
@@ -218,28 +218,15 @@ impl Link {
     }
 
     /// Passes on what was asked since the last block.
-    pub fn serve(&self, engine: &mut Engine, down: &mut Option<Instant>) {
+    pub fn serve(&self, engine: &mut Engine) {
         let rate = f64::from(self.rate.load(Relaxed));
         let Ok(asked) = self.asked.try_lock() else { return };
         let age = |when: Instant| (when.elapsed().as_secs_f64() * rate) as usize;
         while let Ok(ask) = asked.try_recv() {
             match ask {
-                Ask::Press(when) => {
-                    *down = Some(when);
-                    engine.press(age(when));
-                }
-                Ask::Release(when) => {
-                    // If the news is late, the looper has not counted the whole hold.
-                    let long = down.take().is_some_and(|d| when.saturating_duration_since(d).as_secs_f32() >= HOLD_SECONDS);
-                    if long {
-                        engine.looper.hold();
-                    }
-                    engine.looper.release();
-                }
-                Ask::Stop(when) => {
-                    *down = None;
-                    engine.stop(age(when));
-                }
+                Ask::Tap(when) => engine.tap(age(when)),
+                Ask::Layer(when) => engine.tap_layer(age(when)),
+                Ask::Stop(when) => engine.stop(age(when)),
                 Ask::Undo => engine.looper.undo(),
                 Ask::Clear => engine.looper.clear(),
                 Ask::Save(to) => engine.looper.copy_to(to),
@@ -347,8 +334,8 @@ mod tests {
     use super::*;
     use azul_dsp::Settings;
 
-    fn block(link: &Link, e: &mut Engine, down: &mut Option<Instant>, input: f32) {
-        link.serve(e, down);
+    fn block(link: &Link, e: &mut Engine, input: f32) {
+        link.serve(e);
         for _ in 0..128 {
             e.process(input);
         }
@@ -361,7 +348,7 @@ mod tests {
         std::thread::scope(|s| {
             let job = s.spawn(job);
             while !job.is_finished() {
-                block(link, e, &mut None, 0.0);
+                block(link, e, 0.0);
             }
             job.join().unwrap()
         })
@@ -371,16 +358,15 @@ mod tests {
     fn a_loop_goes_to_a_file_and_back() {
         let s = Settings { delay_on: false, reverb_on: false, reverb_mix: 0.0, ..Settings::default() };
         let mut e = Engine::new(48_000.0, &s);
-        let (link, mut down) = (Link::default(), None);
+        let link = Link::default();
         link.prepare(&e, 48_000.0);
         let path = std::env::temp_dir().join(format!("azul-loop-test-{}.wav", std::process::id()));
         assert_eq!(while_playing(&link, &mut e, || link.save(&path)), Err("NOTHING TO SAVE"));
 
         for _ in 0..2 {
-            link.press(Instant::now());
-            link.release(Instant::now());
+            link.tap(Instant::now());
             for n in 0..400 {
-                block(&link, &mut e, &mut down, (n as f32 * 0.7).sin() * 0.2);
+                block(&link, &mut e, (n as f32 * 0.7).sin() * 0.2);
             }
         }
         assert_eq!(link.status().mode, Mode::Playing);
@@ -394,19 +380,6 @@ mod tests {
         assert_eq!((e.looper.mode(), e.looper.length()), (Mode::Stopped, length));
         std::fs::remove_file(&path).unwrap();
         assert!(link.load(&path).is_err());
-    }
-
-    #[test]
-    fn a_hold_counts_even_if_the_news_is_late() {
-        let mut e = Engine::new(48_000.0, &Settings::default());
-        let (link, mut down) = (Link::default(), None);
-        link.prepare(&e, 48_000.0);
-        // Both arrive at once, after the window was stuck for a second.
-        let now = Instant::now();
-        link.press(now - Duration::from_millis(900));
-        link.release(now - Duration::from_millis(100));
-        block(&link, &mut e, &mut down, 0.1);
-        assert_eq!(link.status().mode, Mode::Empty);
     }
 
     #[test]

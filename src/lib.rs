@@ -6,7 +6,6 @@ mod looper;
 mod window;
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use AzulParamsParamId as P;
 use truce::prelude::*;
@@ -170,13 +169,11 @@ pub struct Azul;
 pub struct State {
     engine: Engine,
     sample_rate: f64,
-    /// When the looper's button went down.
-    down: Option<Instant>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { engine: Engine::new(48_000.0, &Settings::default()), sample_rate: 48_000.0, down: None }
+        Self { engine: Engine::new(48_000.0, &Settings::default()), sample_rate: 48_000.0 }
     }
 }
 
@@ -213,7 +210,7 @@ impl PluginLogic for Azul {
         context: &mut ProcessContext,
     ) -> ProcessStatus {
         state.engine.set(&params.settings());
-        params.looper.serve(&mut state.engine, &mut state.down);
+        params.looper.serve(&mut state.engine);
         let (inputs, outputs) = (buffer.num_input_channels(), buffer.num_output_channels());
         // With only one channel coming in, every choice means that channel.
         let (first, second) = match params.source.value() {
@@ -274,7 +271,7 @@ truce::enable_rt_paranoid!();
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use truce_test::{InputSource, assertions, driver};
 
     #[test]
@@ -340,20 +337,20 @@ mod tests {
                                 std::thread::sleep(Duration::from_micros(200));
                             }
                         };
-                        let tap = || {
-                            l.press(Instant::now());
-                            l.release(Instant::now());
-                        };
+                        let tap = || l.tap(Instant::now());
+                        let layer = || l.layer(Instant::now());
                         tap();
                         wait(&|s| s.mode == Mode::Recording && s.length > 0.5);
                         tap();
                         wait(&|s| s.mode == Mode::Playing);
-                        tap();
+                        layer();
                         wait(&|s| s.mode == Mode::Layering);
-                        tap();
+                        layer();
                         wait(&|s| s.layers == 2);
                         l.undo();
                         wait(&|s| s.layers == 1);
+                        tap();
+                        wait(&|s| s.mode == Mode::Stopped);
                         l.clear();
                         wait(&|s| s.mode == Mode::Empty);
                         l.undo();

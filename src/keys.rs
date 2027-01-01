@@ -1,4 +1,4 @@
-//! The space bar and Esc, for the app on a Mac. A plugin leaves it to the DAW.
+//! Space, L and Esc, for the app on a Mac. A plugin leaves it to the DAW.
 //!
 //! The window only looks at the keyboard when it draws, up to 17 ms after a key
 //! goes down, and never twice the same. That is enough to make a loop limp. So
@@ -17,6 +17,7 @@ use objc2_foundation::NSProcessInfo;
 use crate::AzulParams;
 
 const SPACE: u16 = 49;
+const LAYER: u16 = 37;
 const ESCAPE: u16 = 53;
 
 thread_local! {
@@ -38,7 +39,6 @@ pub fn listen(params: &Arc<AzulParams>) {
         return;
     }
     let params = params.clone();
-    let down = Cell::new(false);
     let block = RcBlock::new(move |event: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
         let pass = event.as_ptr();
         // SAFETY: the system hands over a live event for the length of this call.
@@ -49,18 +49,11 @@ pub fn listen(params: &Arc<AzulParams>) {
             return pass;
         }
         let key = event.keyCode();
-        if key != SPACE && key != ESCAPE {
+        if ![SPACE, LAYER, ESCAPE].contains(&key) {
             return pass;
         }
-        if kind == NSEventType::KeyUp {
-            if key == ESCAPE || !down.replace(false) {
-                return pass;
-            }
-            params.looper.release(time_of(event));
-            return null_mut();
-        }
         let chord = NSEventModifierFlags::Command | NSEventModifierFlags::Control | NSEventModifierFlags::Option;
-        // In a file dialog, space is for typing a name and Esc closes it.
+        // In a file dialog, the keys are for typing a name, and Esc closes it.
         let typing = event.window(main).is_none_or(|w| w.downcast_ref::<NSPanel>().is_some() || w.attachedSheet().is_some());
         if event.modifierFlags().intersects(chord) || typing {
             return pass;
@@ -69,15 +62,14 @@ pub fn listen(params: &Arc<AzulParams>) {
         if event.isARepeat() {
             return null_mut();
         }
-        if key == ESCAPE {
-            params.looper.stop(time_of(event));
-        } else {
-            down.set(true);
-            params.looper.press(time_of(event));
+        match key {
+            SPACE => params.looper.tap(time_of(event)),
+            LAYER => params.looper.layer(time_of(event)),
+            _ => params.looper.stop(time_of(event)),
         }
         null_mut()
     });
-    let wanted = NSEventMask::KeyDown | NSEventMask::KeyUp | NSEventMask::LeftMouseDown;
+    let wanted = NSEventMask::KeyDown | NSEventMask::LeftMouseDown;
     // SAFETY: the block returns the event it was given, or null.
     let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(wanted, &block) };
     // It listens for as long as the app is open.

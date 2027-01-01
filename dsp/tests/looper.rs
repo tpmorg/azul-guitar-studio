@@ -4,7 +4,6 @@ use azul_dsp::{Engine, MAX_LAYERS, Mode, Settings, Space};
 
 const SR: f32 = 48_000.0;
 const TAP: usize = 4_000;
-const HOLD: usize = 40_000;
 
 /// Everything off, so that what goes in is what comes out.
 fn dry() -> Settings {
@@ -41,17 +40,13 @@ impl<F: Fn(usize) -> f32> Rig<F> {
     /// Taps at a time, but only tells the looper `late` samples afterwards.
     fn tap(&mut self, at: usize, late: usize) -> &mut Self {
         self.to(at + late);
-        self.e.press(late);
-        self.to(at + TAP);
-        self.e.looper.release();
-        self
+        self.e.tap(late);
+        self.to(at + TAP)
     }
-    fn hold(&mut self, at: usize) -> &mut Self {
-        self.to(at);
-        self.e.press(0);
-        self.to(at + HOLD);
-        self.e.looper.release();
-        self
+    fn layer(&mut self, at: usize, late: usize) -> &mut Self {
+        self.to(at + late);
+        self.e.tap_layer(late);
+        self.to(at + TAP)
     }
     fn mode(&self) -> Mode {
         self.e.looper.mode()
@@ -138,9 +133,9 @@ fn layers_add_up_and_undo_takes_them_off_again() {
         _ => 0.0,
     });
     // The second layer starts in the middle and is ended on the next pass.
-    r.tap(20_000, 0).tap(68_000, 0).tap(118_000, 300);
+    r.tap(20_000, 0).tap(68_000, 0).layer(118_000, 300);
     assert_eq!(r.mode(), Mode::Layering);
-    r.tap(150_000, 300);
+    r.layer(150_000, 300);
     assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Playing, 2));
     r.to(164_000 + 48_000);
     let both = |n: usize| noise(20_000 + n) + if (4_000..14_000).contains(&n) { noise(116_000 + n) * 0.5 } else { 0.0 };
@@ -154,8 +149,8 @@ fn layers_add_up_and_undo_takes_them_off_again() {
 #[test]
 fn a_layer_can_go_round_more_than_once() {
     let mut r = Rig::new(dry(), |n| if n >= 68_000 && n < 68_000 + 48_000 * 3 { 0.05 } else { 0.0 });
-    r.tap(20_000, 0).tap(68_000, 0).tap(75_000, 0).to(68_000 + 48_000 * 3);
-    r.tap(68_000 + 48_000 * 3, 0).to(68_000 + 48_000 * 5);
+    r.tap(20_000, 0).tap(68_000, 0).layer(75_000, 0).to(68_000 + 48_000 * 3);
+    r.layer(68_000 + 48_000 * 3, 0).to(68_000 + 48_000 * 5);
     // Three passes on top of each other, except before the layer began.
     let last = &r.out[68_000 + 48_000 * 4..];
     assert!((last[3_000] - 0.1).abs() < 1e-4, "{}", last[3_000]);
@@ -163,34 +158,37 @@ fn a_layer_can_go_round_more_than_once() {
 }
 
 #[test]
-fn a_hold_stops_and_leaves_nothing_behind() {
-    // While empty: no recording.
-    let mut r = Rig::new(dry(), noise);
-    r.hold(20_000);
-    assert_eq!((r.mode(), r.e.looper.length()), (Mode::Empty, 0));
-
-    // While looping: no layer, and then silence.
+fn a_tap_stops_the_loop_and_the_next_one_plays_it_from_the_top() {
     let mut r = Rig::new(dry(), during(20_000, 68_000));
-    r.tap(20_000, 0).tap(68_000, 0).hold(150_000);
+    r.tap(20_000, 0).tap(68_000, 0).tap(150_000, 0);
     assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Stopped, 1));
-    assert!(r.out[150_000 + 29_100..].iter().all(|x| *x == 0.0));
-    assert!(biggest_step(&r.out[150_000 + 28_000..]) < 0.41);
-    // A tap starts it again from the top.
+    r.to(200_000);
+    // Silent within a hundredth of a second, without a jump on the way.
+    assert!(r.out[150_000 + 480..].iter().all(|x| *x == 0.0));
     r.tap(200_000, 90).to(250_000);
+    assert_eq!(r.mode(), Mode::Playing);
     same(&r.out[200_000 + 90 + 300..][..40_000], |n| noise(20_300 + n));
+}
 
-    // While layering: the layer ends where the hold began, and is kept.
+#[test]
+fn a_tap_while_layering_stops_and_keeps_the_layer() {
     let mut r = Rig::new(dry(), during(20_000, 300_000));
-    r.tap(20_000, 0).tap(68_000, 0).tap(80_000, 0).hold(90_000);
+    r.tap(20_000, 0).tap(68_000, 0).layer(80_000, 0).tap(90_000, 0);
     assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Stopped, 2));
     let saved = r.saved();
     assert!((saved[15_000][0] - noise(35_000) - noise(83_000)).abs() < 1e-5);
-    assert!((saved[25_000][0] - noise(45_000)).abs() < 1e-5, "the hold went into the layer");
+    assert!((saved[25_000][0] - noise(45_000)).abs() < 1e-5, "the layer went on after the tap");
+}
 
-    // While recording: the loop ends where the hold began.
+#[test]
+fn the_layer_button_needs_a_loop_that_is_playing() {
     let mut r = Rig::new(dry(), noise);
-    r.tap(20_000, 0).hold(68_000);
-    assert_eq!((r.mode(), r.e.looper.length()), (Mode::Stopped, 48_000));
+    r.layer(10_000, 0);
+    assert_eq!(r.mode(), Mode::Empty);
+    r.tap(20_000, 0).layer(40_000, 0);
+    assert_eq!(r.mode(), Mode::Recording);
+    r.tap(68_000, 0).tap(80_000, 0).layer(90_000, 0);
+    assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Stopped, 1));
 }
 
 #[test]
@@ -268,7 +266,7 @@ fn clear_can_be_undone_until_something_new_is_recorded() {
 #[test]
 fn a_saved_loop_loads_back_the_same() {
     let mut r = Rig::new(dry(), during(20_000, 68_000));
-    r.tap(20_000, 0).tap(68_000, 0).tap(90_000, 0).tap(100_000, 0);
+    r.tap(20_000, 0).tap(68_000, 0).layer(90_000, 0).layer(100_000, 0);
     let saved = r.saved();
     assert_eq!(saved.len(), 48_000);
 
@@ -302,9 +300,9 @@ fn loading_over_a_loop_can_be_undone_but_never_ends_a_take() {
 #[test]
 fn stops_adding_layers_when_it_is_full() {
     let mut r = Rig::new(dry(), |_| 0.01);
-    r.tap(20_000, 0);
+    r.tap(20_000, 0).tap(40_000, 0);
     for n in 0..MAX_LAYERS * 2 + 4 {
-        r.tap(40_000 + n * 20_000, 50);
+        r.layer(60_000 + n * 20_000, 50);
     }
     assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Playing, MAX_LAYERS));
 }
@@ -312,7 +310,7 @@ fn stops_adding_layers_when_it_is_full() {
 #[test]
 fn a_reset_keeps_the_loop_and_drops_a_broken_take() {
     let mut r = Rig::new(dry(), during(20_000, 68_000));
-    r.tap(20_000, 0).tap(68_000, 0).tap(80_000, 0);
+    r.tap(20_000, 0).tap(68_000, 0).layer(80_000, 0);
     r.e.reset(SR, &dry());
     assert_eq!((r.mode(), r.e.looper.layers(), r.e.looper.length()), (Mode::Playing, 1, 48_000));
     r.e.reset(44_100.0, &dry());
@@ -376,7 +374,7 @@ fn a_new_note_starts_it_even_over_ringing_strings() {
 fn steady_playing_starts_it_right_away() {
     let mut r = Rig::waiting(dry(), |n| noise(n));
     r.to(300_000);
-    r.e.press(0);
+    r.e.tap(0);
     r.to(300_100);
     assert_eq!(r.mode(), Mode::Recording);
 }
@@ -387,8 +385,6 @@ fn waiting_can_be_called_off() {
     r.tap(20_000, 0);
     assert_eq!(r.mode(), Mode::Armed);
     r.tap(40_000, 0);
-    assert_eq!(r.mode(), Mode::Empty);
-    r.hold(60_000);
     assert_eq!(r.mode(), Mode::Empty);
     r.tap(120_000, 0);
     r.e.stop(0);
@@ -402,15 +398,10 @@ fn stop_works_from_anywhere_and_keeps_what_was_played() {
     r.tap(20_000, 0).tap(68_000, 0).to(80_000);
     r.e.stop(0);
     assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Stopped, 1));
-    // Layering, with the button still down.
-    r.tap(90_000, 0).tap(100_000, 0).to(120_000);
-    r.e.press(0);
-    r.e.looper.release();
-    r.to(125_000);
-    r.tap(130_000, 0).to(140_000);
-    let before = r.e.looper.layers();
+    // Layering.
+    r.tap(90_000, 0).layer(100_000, 0).to(140_000);
     r.e.stop(0);
-    assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Stopped, before + 1));
+    assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Stopped, 2));
     r.to(400_000);
     assert!(r.out[310_000..].iter().all(|x| *x == 0.0));
     // Recording: the loop ends here, exactly.

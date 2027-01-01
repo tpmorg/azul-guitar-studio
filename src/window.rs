@@ -348,36 +348,38 @@ fn loops(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2) {
     let font = wide(ui.ctx(), 11.0);
     ui.painter().text(at, Align2::LEFT_TOP, "LOOPER", font, INK);
 
-    // The one button. It acts when it goes down, not when it comes up.
+    // These two act when they go down, not when they come up.
     let color = match now.mode {
         Mode::Layering | Mode::Armed => AMBER,
         Mode::Playing => GLOW,
         _ => LAMP,
     };
-    let held = Id::unique("loop button held");
-    let down = ui.data(|d| d.get_temp::<bool>(held).unwrap_or(false));
+    let pressed = ui.input(|i| i.pointer.primary_pressed());
     let r = Rect::from_min_size(at + vec2(1.0, 36.0), vec2(84.0, 24.0));
     lamp_in(ui.painter(), r.center_top() - vec2(0.0, 11.0), !matches!(now.mode, Mode::Empty | Mode::Stopped), color);
-    let hit = push(ui, r, "LOOP", down);
-    let (pressed, still) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
-    let begins = pressed && hit.contains_pointer() && !down;
-    if begins {
-        link.press(clicked());
+    if push(ui, r, "LOOP", false).contains_pointer() && pressed {
+        link.tap(clicked());
     }
-    if (begins || down) && !still {
-        link.release(Instant::now());
-    }
-    ui.data_mut(|d| d.insert_temp(held, (begins || down) && still));
     text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, "LOOP", 12.0, INK);
-    text(ui.painter(), r.center_bottom() + vec2(0.0, 21.0), Align2::CENTER_TOP, if HAS_SPACE_BAR { "SPACE" } else { "TAP" }, 11.0, INK_SOFT);
+    if HAS_KEYS {
+        text(ui.painter(), r.center_bottom() + vec2(0.0, 21.0), Align2::CENTER_TOP, "SPACE", 11.0, INK_SOFT);
+    }
 
     let r = Rect::from_min_size(at + vec2(112.0, 36.0), vec2(62.0, 24.0));
-    if push(ui, r, "STOP", false).contains_pointer() && pressed {
-        link.stop(clicked());
+    let layering = now.mode == Mode::Layering;
+    let can_layer = layering || (now.mode == Mode::Playing && now.layers < MAX_LAYERS);
+    lamp_in(ui.painter(), r.center_top() - vec2(0.0, 11.0), layering, AMBER);
+    if push(ui, r, "LAYER", layering).contains_pointer() && pressed && can_layer {
+        link.layer(clicked());
     }
-    text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, "STOP", 12.0, INK);
-    let other = if HAS_SPACE_BAR { "ESC" } else { "OR HOLD LOOP" };
-    text(ui.painter(), r.center_bottom() + vec2(0.0, 21.0), Align2::CENTER_TOP, other, 11.0, INK_SOFT);
+    if !can_layer {
+        ui.painter().rect_filled(r.expand(1.8), 3.0, Color32::from_rgba_unmultiplied(169, 176, 186, 150));
+    }
+    let ink = if can_layer { INK } else { steel(0.42) };
+    text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, "LAYER", 12.0, ink);
+    if HAS_KEYS {
+        text(ui.painter(), r.center_bottom() + vec2(0.0, 21.0), Align2::CENTER_TOP, "L", 11.0, INK_SOFT);
+    }
 
     counter(ui, &now, link.note(), color, Rect::from_min_size(at + vec2(204.0, 8.0), vec2(412.0, 88.0)));
 
@@ -415,7 +417,7 @@ fn counter(ui: &Ui, now: &looper::Status, note: Option<String>, color: Color32, 
     p.rect_filled(r.expand(2.5), 4.0, steel(0.12));
     p.rect_filled(r, 2.0, GLASS);
     let words = match now.mode {
-        Mode::Empty if HAS_SPACE_BAR => "TAP SPACE TO RECORD",
+        Mode::Empty if HAS_KEYS => "TAP SPACE TO RECORD",
         Mode::Empty => "PRESS LOOP TO RECORD",
         Mode::Armed => "PLAY TO START",
         Mode::Recording => "RECORDING",
@@ -448,16 +450,27 @@ fn counter(ui: &Ui, now: &looper::Status, note: Option<String>, color: Color32, 
     };
     let low = r.top() + 69.0;
     text(p, pos2(left, low), Align2::LEFT_CENTER, &layers, 12.0, GLOW.gamma_multiply(0.8));
-    if let Some(note) = note {
+    // What the buttons do next, unless there is news about a file.
+    let (tap, layer) = if HAS_KEYS { ("SPACE", "L") } else { ("LOOP", "LAYER") };
+    let next = match now.mode {
+        Mode::Empty => None,
+        Mode::Armed => Some(format!("{tap} TO CANCEL")),
+        Mode::Recording => Some(format!("{tap} TO LOOP")),
+        Mode::Playing if now.layers == MAX_LAYERS => Some(format!("{tap} TO STOP")),
+        Mode::Playing => Some(format!("{tap} TO STOP, {layer} TO ADD")),
+        Mode::Layering => Some(format!("{tap} TO STOP, {layer} TO KEEP")),
+        Mode::Stopped => Some(format!("{tap} TO PLAY")),
+    };
+    if let Some(note) = note.or(next) {
         let p = p.with_clip_rect(Rect::from_min_max(pos2(left + 130.0, r.top()), r.max));
         text(&p, pos2(right, low), Align2::RIGHT_CENTER, &note, 12.0, GLOW);
     }
 }
 
 #[cfg(all(target_os = "macos", feature = "standalone", not(any(feature = "clap", feature = "vst3"))))]
-const HAS_SPACE_BAR: bool = true;
+const HAS_KEYS: bool = true;
 #[cfg(not(all(target_os = "macos", feature = "standalone", not(any(feature = "clap", feature = "vst3")))))]
-const HAS_SPACE_BAR: bool = false;
+const HAS_KEYS: bool = false;
 
 /// When the mouse button went down, as exactly as can be known.
 fn clicked() -> Instant {

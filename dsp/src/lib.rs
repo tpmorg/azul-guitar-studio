@@ -15,7 +15,7 @@ mod synth;
 use amp::Amp;
 use chorus::Chorus;
 use delay::Delay;
-pub use looper::{Frame, HOLD_SECONDS, Looper, MAX_LAYERS, MAX_SECONDS, Mode};
+pub use looper::{Frame, Looper, MAX_LAYERS, MAX_SECONDS, Mode};
 pub use reverb::Space;
 use reverb::Reverb;
 use synth::Synth;
@@ -226,9 +226,14 @@ impl Engine {
         self.fx.set(s);
     }
 
-    /// The looper's button went down, `age` samples before the next one.
-    pub fn press(&mut self, age: usize) {
-        self.looper.press(age, &self.fx, &self.settings);
+    /// The looper's button was tapped, `age` samples before the next one.
+    pub fn tap(&mut self, age: usize) {
+        self.looper.tap(age, &self.fx, &self.settings);
+    }
+
+    /// The same for its layer button.
+    pub fn tap_layer(&mut self, age: usize) {
+        self.looper.tap_layer(age, &self.fx, &self.settings);
     }
 
     /// Stops the looper, `age` samples before the next one.
