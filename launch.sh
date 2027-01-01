@@ -4,7 +4,8 @@
 # headphone jack).
 # Prints "ok", or a message to show.
 cd "$(dirname "$0")" || exit 1
-APP="$PWD/target/bundles/Azul Guitar Studio.app"
+# VG_APP opens another build, to try a change without replacing the usual one.
+APP="${VG_APP:-$PWD/target/bundles/Azul Guitar Studio.app}"
 DEVICE="${VG_DEVICE:-Scarlett 4i4 USB}"
 OPEN="${VG_OPEN:-/usr/bin/open}"
 RUNNING="${VG_MATCH:-$APP/Contents/MacOS/azul-standalone}"

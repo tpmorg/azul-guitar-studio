@@ -76,6 +76,7 @@ struct Band {
     level: f32,
 }
 
+#[derive(Clone)]
 pub struct Synth {
     every: usize,
     count: usize,

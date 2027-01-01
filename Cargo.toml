@@ -20,7 +20,7 @@ required-features = ["standalone"]
 default = ["clap", "vst3", "standalone"]
 clap = ["dep:truce-clap"]
 vst3 = ["dep:truce-vst3"]
-standalone = ["dep:truce-standalone"]
+standalone = ["dep:truce-standalone", "dep:block2", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 shell = ["truce/shell"]
 # Fails a test if the audio callback ever allocates memory.
 rt-paranoid = ["truce/rt-paranoid"]
@@ -32,9 +32,19 @@ truce-core = "7.0"
 truce-egui = "7.0"
 truce-params = "7.0"
 egui = "0.37"
+# WAV files, and the Mac's own file dialogs.
+hound = "3.5"
+pollster = "0.4"
+rfd = { version = "0.15", default-features = false }
 truce-clap = { version = "7.0", optional = true }
 truce-vst3 = { version = "7.0", optional = true }
 truce-standalone = { version = "7.0", features = ["gui", "playback"], optional = true }
+
+# For the space bar.
+block2 = { version = "0.6", optional = true }
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", optional = true }
+objc2-foundation = { version = "0.3", optional = true }
 
 [dev-dependencies]
 truce-test = "7.0"

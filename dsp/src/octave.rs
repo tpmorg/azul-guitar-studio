@@ -26,6 +26,7 @@ struct Band {
     b: C,
 }
 
+#[derive(Clone)]
 pub struct OctaveUp {
     every: usize,
     count: usize,

@@ -93,6 +93,7 @@ fn worst_case_settings_stay_controlled_and_die_away() {
             chorus_on: true, chorus_hz: 3.5, chorus_depth: 1.0, chorus_mix: 0.5, chorus_width: 1.0,
             delay_on: true, delay_ms: 20.0, repeats: 0.9, delay_mix: 1.0,
             reverb_on: true, size: 1.0, decay_s: 20.0, tone_hz: 12_000.0, shimmer: 1.0, reverb_mix: 1.0,
+            loop_db: 0.0,
             space: Space::Cloud, pre_ms: 250.0, low_cut_hz: 20.0, modulation: 1.0, hold: false,
         };
         let mut e = Engine::new(sr, &s);

@@ -19,7 +19,7 @@ use std::f32::consts::TAU;
 use crate::delay::Line;
 use crate::filter::{Biquad, Soften};
 use crate::octave::OctaveUp;
-use crate::{Glide, Settings};
+use crate::{Glide, Settings, copies};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Space {
@@ -29,6 +29,7 @@ pub enum Space {
 }
 
 /// What makes the spaces different.
+#[derive(Clone)]
 struct Shape {
     /// Length of the lines at the smallest and the largest size.
     scale: (f32, f32),
@@ -70,6 +71,8 @@ struct Smear {
     len: f32,
     amount: f32,
 }
+
+copies!(Smear: line, len, amount);
 
 impl Smear {
     fn new(ms: f32, longest: f32, amount: f32, sr: f32) -> Self {
@@ -124,6 +127,12 @@ pub struct Reverb {
     send: Glide,
     count: u32,
 }
+
+copies!(
+    Reverb: sr, space, wanted, shape, fade, pre, smear, bloom, lines, inner, damp, drift, turn, drift_from, held,
+    nothing_to_hold, glow, gains, low_cut, octave, last, pre_ms, size, decay, tone, low, depth, shimmer, hold, mix,
+    send, count,
+);
 
 const STEP: u32 = 32;
 

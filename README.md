@@ -1,8 +1,8 @@
 # Azul Guitar Studio
 
-![The Azul Guitar Studio window: a brushed-metal panel with wooden sides, level meters, and knobs for the amp, synth, chorus, delay and reverb](assets/screenshot.png)
+![The Azul Guitar Studio window: a brushed-metal panel with wooden sides, level meters, knobs for the amp, synth, chorus, delay and reverb, and a looper](assets/screenshot.png)
 
-An acoustic amp, chorus, delay and reverb for a guitar with a built-in pickup,
+An acoustic amp, chorus, delay, reverb and looper for a guitar with a built-in pickup,
 plus a quiet flute-like synth tone driven by the guitar's own sound, written in Rust. It is a small, focused alternative to big amp simulators: one signal
 path, one window, no menus of models. It is built around a nylon or
 acoustic-style guitar with a piezo pickup, plugged into an audio interface.
@@ -19,11 +19,13 @@ The same code builds as:
 - The CLAP and VST3 plugins build, but have not been loaded in a DAW yet.
 - The body resonances are starting values. They have not been measured from a
   real guitar or fine-tuned by ear yet.
+- The looper is new. It is covered by tests, but has not been played with a real
+  guitar yet, and not on stage.
 - The synth has been played on one real guitar and is still being tuned by ear. MIDI support has not been started.
 
 ## How the sound works
 
-    guitar (mono) -> input level -> amp (+ synth) -> chorus -> delay -> reverb -> output level -> safety limit -> stereo out
+    guitar (mono) -> input level -> amp (+ synth) -> chorus -> delay -> reverb -> looper -> output level -> safety limit -> stereo out
 
 Everything runs one sample at a time in 32-bit float, at whatever sample rate
 the device or DAW uses.
@@ -109,6 +111,37 @@ an original design, not a copy of any product.
 - **Hold** closes the loop: nothing gets in and nothing is lost, so the tail stays
   while you play over it with a dry guitar.
 
+### Looper (`dsp/src/looper.rs`)
+
+One loop with up to 12 layers, each up to 5 minutes, worked like a looper pedal.
+In the app the button is the space bar. The LOOP button in the window does the
+same, and is the only one in the plugin, because DAWs use space themselves.
+
+| Do this | When | What happens |
+| --- | --- | --- |
+| Tap | empty | starts recording |
+| Tap | recording | ends the loop and plays it |
+| Tap | looping | records a layer on top, for as many rounds as you like |
+| Tap | layering | keeps the layer and goes on looping |
+| Tap | stopped | plays from the top |
+| Hold, 0.6 s | any time | stops |
+
+- **Undo** takes off the last layer, one at a time. After **Clear** or **Load** it
+  brings the old loop back, until a new one is recorded.
+- **Save** writes a 32-bit float stereo WAV that is exactly as long as the loop,
+  with the layers mixed together. **Load** reads any WAV, and changes its sample
+  rate if needed.
+- **Tap or hold:** a hold starts out looking like a tap. Waiting to find out would
+  make every loop late, so a tap acts at once, and if it turns into a hold, what
+  it started is taken back. A hold never leaves a recording or a layer behind.
+- **Timing:** the Mac says when a key was hit, so a loop is as long as the time
+  between the taps, even if the window is busy. Taps less than a quarter of a
+  second apart are ignored as a slip.
+- **Sound:** loops are recorded after the effects, but before Volume. A change of
+  tone doesn't change the loop. When a recording ends, a copy of the effects plays
+  the rest of the reverb into the start of the loop, so it isn't cut off.
+- A loop is lost when the app closes or the sample rate changes. Save it first.
+
 ### Safety
 
 - Knob changes are smoothed, so turning them doesn't click.
@@ -153,6 +186,7 @@ an original design, not a copy of any product.
 | 38 | Reverb Low Cut | 20 to 800 Hz (log) | 110 Hz |
 | 39 | Reverb Mod | 0 to 100 % | 40 % |
 | 60 | Reverb Hold | on / off | off |
+| 70 | Loop Level | -40 to 6 dB | 0 dB |
 
 The IDs are fixed. Never renumber or reuse one, or saved DAW projects and presets
 will load the wrong values.
@@ -163,8 +197,10 @@ will load the wrong values.
 | --- | --- |
 | `dsp/` | The sound. A separate crate with no dependencies, so it can move to another plugin toolkit. |
 | `dsp/examples/render.rs` | Runs a WAV file, or a built-in demo, through the sound code. |
-| `dsp/tests/sound.rs` | Tests of the sound itself. |
+| `dsp/tests/` | Tests of the sound itself, and of the looper's timing. |
 | `src/lib.rs` | Parameters, and the audio callback that feeds the sound code. |
+| `src/looper.rs` | Connects the looper to the window, and reads and writes WAV files. |
+| `src/keys.rs` | The space bar, in the Mac app. |
 | `src/window.rs` | The window, drawn with egui to look like a 1980 stereo receiver. |
 | `assets/fonts/` | Barlow and Michroma, under the SIL Open Font License. |
 | `assets/icon.icns` | The app icon, drawn for this project. |
@@ -215,7 +251,8 @@ git; make it with:
 Keep it in this folder and use an alias for the Dock or Desktop. Its settings
 are in `launch.sh`. For another interface, change `DEVICE` there. It uses
 `--bus-layout 1`, which plays the same stereo sound on outputs 1-2 and 3-4, so
-speakers and the 4i4's headphone jack both work.
+speakers and the 4i4's headphone jack both work. Set `VG_APP` to the path of
+another build to open that one instead.
 
 After a rebuild, macOS may ask for microphone access again. Click Allow, then
 quit and reopen the app once: it can stay silent if it started before that.
@@ -240,7 +277,7 @@ melody that ends on a chord.
     cargo test --workspace --features rt-paranoid
 
 The tests cover echo timing, reverb decay against the knob, the shimmer octave,
-worst-case settings, bad input, clicks, saving and restoring settings, and
+worst-case settings, loop timing to the sample, bad input, clicks, saving and restoring settings, and
 memory use while playing.
 
 ## No sound?

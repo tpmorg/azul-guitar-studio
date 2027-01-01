@@ -9,18 +9,20 @@
 
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
+use std::time::Instant;
 
-use crate::{P, AzulParams};
+use crate::{P, AzulParams, looper};
+use azul_dsp::{MAX_LAYERS, Mode};
 use egui::{
     Align2, Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Id, Mesh, Painter,
-    Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use truce_core::editor::{PluginContext, PluginContextReadF32};
 use truce_params::Params;
 
 type Ctx = PluginContext<AzulParams>;
 
-pub const SIZE: (u32, u32) = (1230, 594);
+pub const SIZE: (u32, u32) = (1230, 732);
 pub const TEXT_FONT: &[u8] = include_bytes!("../assets/fonts/Barlow-Medium.ttf");
 const WIDE_FONT: &[u8] = include_bytes!("../assets/fonts/Michroma-Regular.ttf");
 
@@ -33,6 +35,7 @@ const HOT: Color32 = Color32::from_rgb(255, 112, 78);
 const HOT_DIM: Color32 = Color32::from_rgb(58, 28, 24);
 const GLASS: Color32 = Color32::from_rgb(9, 11, 13);
 const LAMP: Color32 = Color32::from_rgb(255, 92, 60);
+const AMBER: Color32 = Color32::from_rgb(255, 190, 70);
 
 /// Steel with a cool blue cast. 0 is black and 1 is nearly white.
 fn steel(v: f32) -> Color32 {
@@ -224,17 +227,25 @@ fn knob(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, c: Pos2, r: f32, id: P, l
 }
 
 fn lamp(p: &Painter, c: Pos2, on: bool) {
+    lamp_in(p, c, on, LAMP);
+}
+
+fn lamp_in(p: &Painter, c: Pos2, on: bool, color: Color32) {
     if on {
         for (r, a) in [(8.0, 22), (5.5, 46)] {
-            p.circle_filled(c, r, Color32::from_rgba_unmultiplied(LAMP.r(), LAMP.g(), LAMP.b(), a));
+            p.circle_filled(c, r, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a));
         }
     }
-    p.circle_filled(c, 3.2, if on { LAMP } else { Color32::from_rgb(82, 34, 28) });
+    p.circle_filled(c, 3.2, if on { color } else { Color32::from_rgb(82, 34, 28) });
     p.circle_stroke(c, 3.6, Stroke::new(0.8, Color32::from_black_alpha(150)));
 }
 
 /// A push button that looks pressed in when it's on. True when clicked.
 fn button(ui: &mut Ui, r: Rect, name: &str, on: bool) -> bool {
+    push(ui, r, name, on).clicked()
+}
+
+fn push(ui: &mut Ui, r: Rect, name: &str, on: bool) -> Response {
     let hit = ui.interact(r.expand(3.0), ui.scope_id().with(("button", name)), Sense::click());
     if hit.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -251,7 +262,7 @@ fn button(ui: &mut Ui, r: Rect, name: &str, on: bool) -> bool {
     if hit.hovered() {
         p.rect_stroke(r.expand(1.8), 3.0, Stroke::new(1.0, LAMP), StrokeKind::Outside);
     }
-    hit.clicked()
+    hit
 }
 
 fn set(ctx: &Ctx, id: P, value: f64) {
@@ -322,6 +333,130 @@ fn reverb(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2) {
         set(ctx, P::Hold, if held { 0.0 } else { 1.0 });
     }
     text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, "HOLD", 12.0, INK);
+}
+
+/// Seconds as on a tape counter.
+fn clock(secs: f32) -> String {
+    let tenths = (secs * 10.0) as u32;
+    format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
+}
+
+fn loops(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2) {
+    let params = ctx.params();
+    let link = &params.looper;
+    let now = link.status();
+    let font = wide(ui.ctx(), 11.0);
+    ui.painter().text(at, Align2::LEFT_TOP, "LOOPER", font, INK);
+
+    // The one button. It acts when it goes down, not when it comes up.
+    let color = match now.mode {
+        Mode::Layering => AMBER,
+        Mode::Playing => GLOW,
+        _ => LAMP,
+    };
+    let held = Id::unique("loop button held");
+    let down = ui.data(|d| d.get_temp::<bool>(held).unwrap_or(false));
+    let r = Rect::from_min_size(at + vec2(1.0, 36.0), vec2(84.0, 24.0));
+    lamp_in(ui.painter(), r.center_top() - vec2(0.0, 11.0), !matches!(now.mode, Mode::Empty | Mode::Stopped), color);
+    let hit = push(ui, r, "LOOP", down);
+    let (pressed, still) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+    let begins = pressed && hit.contains_pointer() && !down;
+    if begins {
+        link.press(clicked());
+    }
+    if (begins || down) && !still {
+        link.release(Instant::now());
+    }
+    ui.data_mut(|d| d.insert_temp(held, (begins || down) && still));
+    text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, "LOOP", 12.0, INK);
+    text(ui.painter(), r.center_bottom() + vec2(0.0, 21.0), Align2::CENTER_TOP, "HOLD TO STOP", 11.0, INK_SOFT);
+
+    counter(ui, &now, link.note(), color, Rect::from_min_size(at + vec2(122.0, 8.0), vec2(484.0, 88.0)));
+
+    let taking = matches!(now.mode, Mode::Recording | Mode::Layering);
+    let some = now.layers > 0;
+    let quiet = !taking && !link.busy();
+    let buttons = [
+        ("UNDO", now.can_undo),
+        ("CLEAR", some || taking),
+        ("SAVE", some && quiet),
+        ("LOAD", quiet),
+    ];
+    for (n, (name, usable)) in buttons.into_iter().enumerate() {
+        let r = Rect::from_min_size(at + vec2(652.0 + n as f32 * 88.0, 36.0), vec2(62.0, 22.0));
+        if button(ui, r, name, false) && usable {
+            match name {
+                "UNDO" => link.undo(),
+                "CLEAR" => link.clear(),
+                _ => looper::choose_file(ctx.params(), name == "SAVE"),
+            }
+        }
+        if !usable {
+            ui.painter().rect_filled(r.expand(1.8), 3.0, Color32::from_rgba_unmultiplied(169, 176, 186, 150));
+        }
+        let ink = if usable { INK } else { steel(0.42) };
+        text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, name, 12.0, ink);
+    }
+    knob(ui, ctx, touched, at + vec2(1095.0, 46.0), 25.0, P::LoopLevel, "LEVEL", "Loop level", true);
+}
+
+/// The looper's own little display.
+fn counter(ui: &Ui, now: &looper::Status, note: Option<String>, color: Color32, r: Rect) {
+    let p = ui.painter();
+    p.rect_filled(r.expand(4.0), 5.0, steel(0.36));
+    p.rect_filled(r.expand(2.5), 4.0, steel(0.12));
+    p.rect_filled(r, 2.0, GLASS);
+    let words = match now.mode {
+        Mode::Empty if HAS_SPACE_BAR => "TAP SPACE TO RECORD",
+        Mode::Empty => "PRESS LOOP TO RECORD",
+        Mode::Recording => "RECORDING",
+        Mode::Playing => "LOOPING",
+        Mode::Layering => "LAYERING",
+        Mode::Stopped => "STOPPED",
+    };
+    let (left, right) = (r.left() + 18.0, r.right() - 18.0);
+    let ink = if matches!(now.mode, Mode::Empty | Mode::Stopped) { GLOW } else { color };
+    p.text(pos2(left, r.top() + 24.0), Align2::LEFT_CENTER, words, wide(ui.ctx(), 14.0), ink);
+    let time = match now.mode {
+        Mode::Empty => String::new(),
+        Mode::Recording => clock(now.length),
+        _ => format!("{} / {}", clock(now.position), clock(now.length)),
+    };
+    text(p, pos2(right, r.top() + 24.0), Align2::RIGHT_CENTER, &time, 15.0, GLOW);
+
+    let bar = Rect::from_min_max(pos2(left, r.top() + 44.0), pos2(right, r.top() + 52.0));
+    p.rect_filled(bar, 1.0, GLOW_DIM);
+    let part = if now.mode == Mode::Recording { 1.0 } else { now.position / now.length.max(0.001) };
+    if now.mode != Mode::Empty {
+        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * part.clamp(0.0, 1.0), bar.height())), 1.0, color);
+    }
+
+    let layers = match now.layers {
+        0 => String::new(),
+        1 => "1 LAYER".into(),
+        MAX_LAYERS => format!("{MAX_LAYERS} LAYERS, FULL"),
+        n => format!("{n} LAYERS"),
+    };
+    let low = r.top() + 69.0;
+    text(p, pos2(left, low), Align2::LEFT_CENTER, &layers, 12.0, GLOW.gamma_multiply(0.8));
+    if let Some(note) = note {
+        let p = p.with_clip_rect(Rect::from_min_max(pos2(left + 130.0, r.top()), r.max));
+        text(&p, pos2(right, low), Align2::RIGHT_CENTER, &note, 12.0, GLOW);
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "standalone", not(any(feature = "clap", feature = "vst3"))))]
+const HAS_SPACE_BAR: bool = true;
+#[cfg(not(all(target_os = "macos", feature = "standalone", not(any(feature = "clap", feature = "vst3")))))]
+const HAS_SPACE_BAR: bool = false;
+
+/// When the mouse button went down, as exactly as can be known.
+fn clicked() -> Instant {
+    #[cfg(all(target_os = "macos", feature = "standalone", not(any(feature = "clap", feature = "vst3"))))]
+    if let Some(when) = crate::keys::clicked() {
+        return when;
+    }
+    Instant::now()
 }
 
 const MARKS: [f32; 8] = [-50.0, -40.0, -30.0, -20.0, -12.0, -6.0, -3.0, 0.0];
@@ -401,6 +536,8 @@ pub fn draw(ui: &mut Ui, ctx: &Ctx) {
     let at = |x: f32, y: f32| pos2(x, y) + o;
     case(ui.painter(), all);
     let mut touched = Touched::default();
+    #[cfg(all(target_os = "macos", feature = "standalone", not(any(feature = "clap", feature = "vst3"))))]
+    crate::keys::listen(ctx.params());
 
     // Name and guitar input. Asking for the wide font once first means the
     // name never shows in the plain one.
@@ -451,6 +588,9 @@ pub fn draw(ui: &mut Ui, ctx: &Ctx) {
     ]);
     groove(ui.painter(), at(36.0, 440.0), at(1194.0, 440.0));
     reverb(ui, ctx, &mut touched, at(42.0, 454.0));
+
+    groove(ui.painter(), at(36.0, 578.0), at(1194.0, 578.0));
+    loops(ui, ctx, &mut touched, at(42.0, 592.0));
 
     display(ui, ctx, &touched, Rect::from_min_max(at(190.0, 24.0), at(964.0, 142.0)));
     // The meters move on their own, so keep drawing.

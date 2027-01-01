@@ -2,7 +2,7 @@
 //! pedal, and the right side comes slightly later than the left for width.
 
 use crate::filter::Soften;
-use crate::{Glide, Settings};
+use crate::{Glide, Settings, copies};
 
 pub const MAX_MS: f32 = 1200.0;
 const RIGHT_OFFSET_MS: f32 = 11.0;
@@ -12,6 +12,8 @@ pub(crate) struct Line {
     buf: Vec<f32>,
     pos: usize,
 }
+
+copies!(Line: buf, pos);
 
 impl Line {
     /// `len` is the longest delay in samples that `read` may ask for.
@@ -56,6 +58,8 @@ pub struct Delay {
     mix: Glide,
     send: Glide,
 }
+
+copies!(Delay: sr, left, right, soften, time, repeats, mix, send);
 
 impl Delay {
     pub fn new(sr: f32, s: &Settings) -> Self {

@@ -1,4 +1,4 @@
-//! The sound of Azul: guitar -> acoustic amp (+ synth) -> chorus -> delay -> reverb -> output.
+//! The sound of Azul: guitar -> acoustic amp (+ synth) -> chorus -> delay -> reverb -> looper -> output.
 //!
 //! This crate knows nothing about windows, plugins or audio devices. It takes
 //! one mono guitar signal and returns stereo, one sample at a time.
@@ -7,6 +7,7 @@ mod amp;
 mod chorus;
 mod delay;
 mod filter;
+mod looper;
 mod octave;
 mod reverb;
 mod synth;
@@ -14,6 +15,7 @@ mod synth;
 use amp::Amp;
 use chorus::Chorus;
 use delay::Delay;
+pub use looper::{Frame, HOLD_SECONDS, Looper, MAX_LAYERS, MAX_SECONDS, Mode};
 pub use reverb::Space;
 use reverb::Reverb;
 use synth::Synth;
@@ -56,6 +58,8 @@ pub struct Settings {
     pub shimmer: f32,
     pub hold: bool,
     pub reverb_mix: f32,
+
+    pub loop_db: f32,
 }
 
 impl Default for Settings {
@@ -91,6 +95,7 @@ impl Default for Settings {
             shimmer: 0.0,
             hold: false,
             reverb_mix: 0.3,
+            loop_db: 0.0,
         }
     }
 }
@@ -117,13 +122,29 @@ impl Glide {
     }
 }
 
+/// `Clone` for parts that own memory. `clone_from` copies into the memory that is
+/// already there, which makes it safe while playing; the derived one doesn't.
+macro_rules! copies {
+    ($part:ident: $($field:ident),+ $(,)?) => {
+        impl Clone for $part {
+            fn clone(&self) -> Self {
+                Self { $($field: self.$field.clone()),+ }
+            }
+            fn clone_from(&mut self, from: &Self) {
+                $(self.$field.clone_from(&from.$field);)+
+            }
+        }
+    };
+}
+pub(crate) use copies;
+
 pub(crate) fn db(v: f32) -> f32 {
     10f32.powf(v / 20.0)
 }
 
-pub struct Engine {
+/// The guitar's whole path, up to the looper.
+pub(crate) struct Effects {
     input: Glide,
-    output: Glide,
     amp: Amp,
     synth: Synth,
     chorus: Chorus,
@@ -131,12 +152,12 @@ pub struct Engine {
     reverb: Reverb,
 }
 
-impl Engine {
-    /// Allocates everything up front. `process` never allocates.
-    pub fn new(sample_rate: f32, s: &Settings) -> Self {
+copies!(Effects: input, amp, synth, chorus, delay, reverb);
+
+impl Effects {
+    fn new(sample_rate: f32, s: &Settings) -> Self {
         Self {
             input: Glide::new(db(s.input_db), 20.0, sample_rate),
-            output: Glide::new(db(s.output_db), 20.0, sample_rate),
             amp: Amp::new(sample_rate, s),
             synth: Synth::new(sample_rate, s),
             chorus: Chorus::new(sample_rate, s),
@@ -145,10 +166,8 @@ impl Engine {
         }
     }
 
-    /// Call once per audio block with the current knob positions.
-    pub fn set(&mut self, s: &Settings) {
+    fn set(&mut self, s: &Settings) {
         self.input.set(db(s.input_db));
-        self.output.set(db(s.output_db));
         self.amp.set(s);
         self.synth.set(s);
         self.chorus.set(s);
@@ -156,16 +175,69 @@ impl Engine {
         self.reverb.set(s);
     }
 
-    pub fn process(&mut self, guitar: f32) -> (f32, f32) {
-        // A bad sample from a host would otherwise circulate in the reverb forever.
-        let guitar = if guitar.is_finite() { guitar.clamp(-8.0, 8.0) } else { 0.0 };
+    fn process(&mut self, guitar: f32) -> (f32, f32) {
         let guitar = guitar * self.input.next();
         let x = self.amp.process(guitar) + self.synth.process(guitar);
         let (l, r) = self.chorus.process(x);
         let (l, r) = self.delay.process(l, r);
-        let (l, r) = self.reverb.process(l, r);
-        let g = self.output.next();
-        (ceiling(l * g), ceiling(r * g))
+        self.reverb.process(l, r)
+    }
+}
+
+pub struct Engine {
+    sample_rate: f32,
+    settings: Settings,
+    fx: Effects,
+    output: Glide,
+    loop_level: Glide,
+    pub looper: Looper,
+}
+
+impl Engine {
+    /// Allocates everything up front. `process` never allocates.
+    pub fn new(sample_rate: f32, s: &Settings) -> Self {
+        Self {
+            sample_rate,
+            settings: *s,
+            fx: Effects::new(sample_rate, s),
+            output: Glide::new(db(s.output_db), 20.0, sample_rate),
+            loop_level: Glide::new(db(s.loop_db), 20.0, sample_rate),
+            looper: Looper::new(sample_rate, s),
+        }
+    }
+
+    /// Starts again with silent effects. A loop is kept, unless the sample rate
+    /// is new, because then it would play at the wrong pitch.
+    pub fn reset(&mut self, sample_rate: f32, s: &Settings) {
+        if sample_rate != self.sample_rate {
+            *self = Self::new(sample_rate, s);
+            return;
+        }
+        self.fx = Effects::new(sample_rate, s);
+        self.looper.interrupt();
+        self.set(s);
+    }
+
+    /// Call once per audio block with the current knob positions.
+    pub fn set(&mut self, s: &Settings) {
+        self.settings = *s;
+        self.output.set(db(s.output_db));
+        self.loop_level.set(db(s.loop_db));
+        self.fx.set(s);
+    }
+
+    /// The looper's button went down, `age` samples before the next one.
+    pub fn press(&mut self, age: usize) {
+        self.looper.press(age, &self.fx, &self.settings);
+    }
+
+    pub fn process(&mut self, guitar: f32) -> (f32, f32) {
+        // A bad sample from a host would otherwise circulate in the reverb forever.
+        let guitar = if guitar.is_finite() { guitar.clamp(-8.0, 8.0) } else { 0.0 };
+        let (l, r) = self.fx.process(guitar);
+        let [a, b] = self.looper.process(guitar, [l, r], &self.fx, &self.settings);
+        let (g, k) = (self.output.next(), self.loop_level.next());
+        (ceiling((l + a * k) * g), ceiling((r + b * k) * g))
     }
 }
 

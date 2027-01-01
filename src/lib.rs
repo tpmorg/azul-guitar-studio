@@ -1,13 +1,17 @@
 //! Knobs, window and plugin wiring. The sound itself is in `dsp/`.
 
+#[cfg(all(target_os = "macos", feature = "standalone", not(any(feature = "clap", feature = "vst3"))))]
+mod keys;
+mod looper;
 mod window;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use AzulParamsParamId as P;
 use truce::prelude::*;
 use truce_egui::EguiEditor;
-use azul_dsp::{Engine, Settings};
+use azul_dsp::{Engine, Mode, Settings};
 
 #[derive(ParamEnum)]
 pub enum Input {
@@ -98,6 +102,13 @@ pub struct AzulParams {
     #[param(id = 60, name = "Reverb Hold", group = "Reverb", default = false)]
     pub hold: BoolParam,
 
+    #[param(id = 70, name = "Loop Level", group = "Looper", range = "linear(-40, 6)", default = 0.0, unit = "dB")]
+    pub loop_level: FloatParam,
+
+    /// Not a setting: how the window talks to the looper.
+    #[skip]
+    pub looper: looper::Link,
+
     #[meter]
     pub meter_in: MeterSlot,
     #[meter]
@@ -149,6 +160,7 @@ impl AzulParams {
             shimmer: v(&self.shimmer),
             hold: self.hold.value(),
             reverb_mix: v(&self.reverb_mix),
+            loop_db: v(&self.loop_level),
         }
     }
 }
@@ -158,11 +170,13 @@ pub struct Azul;
 pub struct State {
     engine: Engine,
     sample_rate: f64,
+    /// When the looper's button went down.
+    down: Option<Instant>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { engine: Engine::new(48_000.0, &Settings::default()), sample_rate: 48_000.0 }
+        Self { engine: Engine::new(48_000.0, &Settings::default()), sample_rate: 48_000.0, down: None }
     }
 }
 
@@ -187,7 +201,8 @@ impl PluginLogic for Azul {
 
     fn reset(state: &mut State, params: &AzulParams, config: &AudioConfig) {
         state.sample_rate = config.sample_rate;
-        state.engine = Engine::new(config.sample_rate as f32, &params.settings());
+        state.engine.reset(config.sample_rate as f32, &params.settings());
+        params.looper.prepare(&state.engine, config.sample_rate);
     }
 
     fn process(
@@ -198,6 +213,7 @@ impl PluginLogic for Azul {
         context: &mut ProcessContext,
     ) -> ProcessStatus {
         state.engine.set(&params.settings());
+        params.looper.serve(&mut state.engine, &mut state.down);
         let (inputs, outputs) = (buffer.num_input_channels(), buffer.num_output_channels());
         // With only one channel coming in, every choice means that channel.
         let (first, second) = match params.source.value() {
@@ -222,6 +238,8 @@ impl PluginLogic for Azul {
                 buffer.output(0)[i] = (l + r) * 0.5;
             }
         }
+        params.looper.return_memory(&mut state.engine);
+        params.looper.publish(&state.engine);
         context.set_meter(P::MeterIn, peak);
         if outputs >= 2 {
             context.set_meter(P::MeterLeft, buffer.output_peak(0));
@@ -232,6 +250,9 @@ impl PluginLogic for Azul {
 
     /// Lets a DAW keep rendering after the last note until the reverb is gone.
     fn tail(state: &State) -> u32 {
+        if matches!(state.engine.looper.mode(), Mode::Playing | Mode::Layering) {
+            return u32::MAX;
+        }
         (state.sample_rate * 20.0) as u32
     }
 
@@ -299,6 +320,50 @@ mod tests {
                 .set_param(P::Shimmer, 0.5)
                 .run();
         });
+    }
+
+    /// The same while another thread works the looper's buttons.
+    #[test]
+    fn the_looper_never_allocates_or_frees_while_playing() {
+        use azul_dsp::Mode;
+        let (send, done) = std::sync::mpsc::channel();
+        truce_test::assert_realtime_clean(|| {
+            let _ = driver!(Plugin)
+                .duration(Duration::from_secs(12))
+                .input(InputSource::Constant(0.1))
+                .setup(move |plugin, _| {
+                    let params = plugin.params_arc();
+                    std::thread::spawn(move || {
+                        let l = &params.looper;
+                        let wait = |ready: &dyn Fn(looper::Status) -> bool| {
+                            while !ready(l.status()) {
+                                std::thread::sleep(Duration::from_micros(200));
+                            }
+                        };
+                        let tap = || {
+                            l.press(Instant::now());
+                            l.release(Instant::now());
+                        };
+                        tap();
+                        wait(&|s| s.mode == Mode::Recording && s.length > 0.5);
+                        tap();
+                        wait(&|s| s.mode == Mode::Playing);
+                        tap();
+                        wait(&|s| s.mode == Mode::Layering);
+                        tap();
+                        wait(&|s| s.layers == 2);
+                        l.undo();
+                        wait(&|s| s.layers == 1);
+                        l.clear();
+                        wait(&|s| s.mode == Mode::Empty);
+                        l.undo();
+                        wait(&|s| s.mode == Mode::Stopped);
+                        send.send(()).unwrap();
+                    });
+                })
+                .run();
+        });
+        done.try_recv().expect("the buttons were not all used in time");
     }
 
     /// Draws the window to a picture to look at:

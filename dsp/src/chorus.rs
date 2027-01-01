@@ -13,7 +13,7 @@
 //! the delayed copy its warm, dark tone.
 
 use crate::filter::{Biquad, Tilt};
-use crate::{Glide, Settings};
+use crate::{Glide, Settings, copies};
 
 /// Published measurements of the CE-2 put the delay at about 4.65 ms, sweeping
 /// from roughly 3.6 to 6 ms at full depth.
@@ -42,6 +42,8 @@ pub struct Chorus {
     width: Glide,
     on: Glide,
 }
+
+copies!(Chorus: sr, buf, pos, boost, cut, steep, gentle, phase, lfo, rate, depth, mix, width, on);
 
 impl Chorus {
     pub fn new(sr: f32, s: &Settings) -> Self {

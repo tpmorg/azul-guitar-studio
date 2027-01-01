@@ -30,6 +30,7 @@ const BODY: [(f32, f32, f32); 12] = [
 /// Tone changes are recalculated at most this often, in samples.
 const STEP: u32 = 32;
 
+#[derive(Clone)]
 pub struct Amp {
     sr: f32,
     rumble: Biquad,
