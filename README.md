@@ -119,13 +119,16 @@ same, and is the only one in the plugin, because DAWs use space themselves.
 
 | Do this | When | What happens |
 | --- | --- | --- |
-| Tap | empty | starts recording |
+| Tap | empty | gets ready, then starts recording with your first note |
+| Tap | ready | calls it off |
 | Tap | recording | ends the loop and plays it |
 | Tap | looping | records a layer on top, for as many rounds as you like |
 | Tap | layering | keeps the layer and goes on looping |
 | Tap | stopped | plays from the top |
-| Hold, 0.6 s | any time | stops |
+| Esc, STOP, or hold for 0.6 s | any time | stops, and keeps what you were recording |
 
+- **First note:** recording starts when the guitar is clearly louder than what was
+  there before, hum included. Turn Input up if soft notes don't start it.
 - **Undo** takes off the last layer, one at a time. After **Clear** or **Load** it
   brings the old loop back, until a new one is recorded.
 - **Save** writes a 32-bit float stereo WAV that is exactly as long as the loop,
@@ -133,10 +136,10 @@ same, and is the only one in the plugin, because DAWs use space themselves.
   rate if needed.
 - **Tap or hold:** a hold starts out looking like a tap. Waiting to find out would
   make every loop late, so a tap acts at once, and if it turns into a hold, what
-  it started is taken back. A hold never leaves a recording or a layer behind.
-- **Timing:** the Mac says when a key was hit, so a loop is as long as the time
-  between the taps, even if the window is busy. Taps less than a quarter of a
-  second apart are ignored as a slip.
+  it started is taken back. A hold never starts a recording or a layer.
+- **Timing:** the Mac says when a key was hit, so a loop ends exactly at the tap,
+  even if the window is busy. Loops shorter than a quarter of a second are ignored
+  as a slip.
 - **Sound:** loops are recorded after the effects, but before Volume. A change of
   tone doesn't change the loop. When a recording ends, a copy of the effects plays
   the rest of the reverb into the start of the loop, so it isn't cut off.
@@ -200,7 +203,7 @@ will load the wrong values.
 | `dsp/tests/` | Tests of the sound itself, and of the looper's timing. |
 | `src/lib.rs` | Parameters, and the audio callback that feeds the sound code. |
 | `src/looper.rs` | Connects the looper to the window, and reads and writes WAV files. |
-| `src/keys.rs` | The space bar, in the Mac app. |
+| `src/keys.rs` | The space bar and Esc, in the Mac app. |
 | `src/window.rs` | The window, drawn with egui to look like a 1980 stereo receiver. |
 | `assets/fonts/` | Barlow and Michroma, under the SIL Open Font License. |
 | `assets/icon.icns` | The app icon, drawn for this project. |

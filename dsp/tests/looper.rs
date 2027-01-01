@@ -20,7 +20,14 @@ struct Rig<F: Fn(usize) -> f32> {
 }
 
 impl<F: Fn(usize) -> f32> Rig<F> {
+    /// Starts recording with the tap, so that every time is known exactly.
     fn new(s: Settings, guitar: F) -> Self {
+        let mut r = Self::waiting(s, guitar);
+        r.e.looper.wait_for_guitar = false;
+        r
+    }
+    /// Waits for the guitar, as the app does.
+    fn waiting(s: Settings, guitar: F) -> Self {
         Self { e: Engine::new(SR, &s), n: 0, guitar, out: Vec::new() }
     }
     fn to(&mut self, until: usize) -> &mut Self {
@@ -320,4 +327,95 @@ fn loop_level_and_volume_work_while_it_plays() {
     r.to(100_000);
     let wanted = 0.2 * 10f32.powf(-12.0 / 20.0);
     assert!((r.out[99_000] - wanted).abs() < 1e-3, "{} {wanted}", r.out[99_000]);
+}
+
+/// A plucked note: a sharp start, then a slow fade.
+fn pluck(n: usize, at: usize, level: f32) -> f32 {
+    if n < at {
+        return 0.0;
+    }
+    let t = (n - at) as f32 / SR;
+    (t * 220.0 * std::f32::consts::TAU).cos() * (-t * 2.0).exp() * level
+}
+
+/// Mains hum, as loud as a poor cable might make it.
+fn hum(n: usize) -> f32 {
+    (n as f32 / SR * 60.0 * std::f32::consts::TAU).sin() * 0.006
+}
+
+#[test]
+fn recording_waits_for_the_first_note() {
+    for level in [0.03, 0.1, 0.6] {
+        let mut r = Rig::waiting(dry(), move |n| hum(n) + pluck(n, 200_000, level));
+        // Three seconds of nothing but hum.
+        r.tap(50_000, 100).to(199_990);
+        assert_eq!((r.mode(), r.e.looper.length()), (Mode::Armed, 0));
+        r.tap(296_000, 100);
+        // The loop runs from the note to the tap, give or take 2 ms.
+        let off = r.e.looper.length() as i64 - 96_000;
+        assert_eq!(r.mode(), Mode::Playing);
+        assert!((0..=96).contains(&off), "{level}: {off}");
+        // The note comes round whole, with its sharp start.
+        let length = r.e.looper.length();
+        r.to(296_000 + length + 10_000);
+        let round = &r.out[296_000 + length - 200..][..1_000];
+        assert!(round.iter().fold(0.0f32, |m, x| m.max(*x)) > level * 0.95, "{level}");
+    }
+}
+
+#[test]
+fn a_new_note_starts_it_even_over_ringing_strings() {
+    let mut r = Rig::waiting(dry(), |n| pluck(n, 0, 0.1) + pluck(n, 100_000, 0.3));
+    r.tap(80_000, 0).to(99_990);
+    assert_eq!(r.mode(), Mode::Armed);
+    r.to(100_100);
+    assert_eq!(r.mode(), Mode::Recording);
+}
+
+#[test]
+fn steady_playing_starts_it_right_away() {
+    let mut r = Rig::waiting(dry(), |n| noise(n));
+    r.to(300_000);
+    r.e.press(0);
+    r.to(300_100);
+    assert_eq!(r.mode(), Mode::Recording);
+}
+
+#[test]
+fn waiting_can_be_called_off() {
+    let mut r = Rig::waiting(dry(), |_| 0.0);
+    r.tap(20_000, 0);
+    assert_eq!(r.mode(), Mode::Armed);
+    r.tap(40_000, 0);
+    assert_eq!(r.mode(), Mode::Empty);
+    r.hold(60_000);
+    assert_eq!(r.mode(), Mode::Empty);
+    r.tap(120_000, 0);
+    r.e.stop(0);
+    assert_eq!(r.mode(), Mode::Empty);
+}
+
+#[test]
+fn stop_works_from_anywhere_and_keeps_what_was_played() {
+    // Looping.
+    let mut r = Rig::new(dry(), during(20_000, 300_000));
+    r.tap(20_000, 0).tap(68_000, 0).to(80_000);
+    r.e.stop(0);
+    assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Stopped, 1));
+    // Layering, with the button still down.
+    r.tap(90_000, 0).tap(100_000, 0).to(120_000);
+    r.e.press(0);
+    r.e.looper.release();
+    r.to(125_000);
+    r.tap(130_000, 0).to(140_000);
+    let before = r.e.looper.layers();
+    r.e.stop(0);
+    assert_eq!((r.mode(), r.e.looper.layers()), (Mode::Stopped, before + 1));
+    r.to(400_000);
+    assert!(r.out[310_000..].iter().all(|x| *x == 0.0));
+    // Recording: the loop ends here, exactly.
+    let mut r = Rig::new(dry(), during(20_000, 300_000));
+    r.tap(20_000, 0).to(68_200);
+    r.e.stop(200);
+    assert_eq!((r.mode(), r.e.looper.length()), (Mode::Stopped, 48_000));
 }

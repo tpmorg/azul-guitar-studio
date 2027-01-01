@@ -1,4 +1,4 @@
-//! The space bar, for the app on a Mac. A plugin leaves it to the DAW.
+//! The space bar and Esc, for the app on a Mac. A plugin leaves it to the DAW.
 //!
 //! The window only looks at the keyboard when it draws, up to 17 ms after a key
 //! goes down, and never twice the same. That is enough to make a loop limp. So
@@ -17,6 +17,7 @@ use objc2_foundation::NSProcessInfo;
 use crate::AzulParams;
 
 const SPACE: u16 = 49;
+const ESCAPE: u16 = 53;
 
 thread_local! {
     static LISTENING: Cell<bool> = const { Cell::new(false) };
@@ -47,24 +48,30 @@ pub fn listen(params: &Arc<AzulParams>) {
             CLICKED.set(Some(time_of(event)));
             return pass;
         }
-        if event.keyCode() != SPACE {
+        let key = event.keyCode();
+        if key != SPACE && key != ESCAPE {
             return pass;
         }
         if kind == NSEventType::KeyUp {
-            if !down.replace(false) {
+            if key == ESCAPE || !down.replace(false) {
                 return pass;
             }
             params.looper.release(time_of(event));
             return null_mut();
         }
         let chord = NSEventModifierFlags::Command | NSEventModifierFlags::Control | NSEventModifierFlags::Option;
-        // In a file dialog, space is for typing a name.
+        // In a file dialog, space is for typing a name and Esc closes it.
         let typing = event.window(main).is_none_or(|w| w.downcast_ref::<NSPanel>().is_some() || w.attachedSheet().is_some());
         if event.modifierFlags().intersects(chord) || typing {
             return pass;
         }
         // A key that is kept down repeats.
-        if !event.isARepeat() {
+        if event.isARepeat() {
+            return null_mut();
+        }
+        if key == ESCAPE {
+            params.looper.stop(time_of(event));
+        } else {
             down.set(true);
             params.looper.press(time_of(event));
         }

@@ -2,7 +2,8 @@
 //! looper pedal.
 //!
 //! - **Tap** goes round: record, loop, layer, loop, layer and so on.
-//! - **Hold** stops. A hold begins like any tap, and a loop can't wait to find out
+//! - The first recording waits for the guitar, and starts with the first note.
+//! - **Hold** stops, and so does `stop`. A hold begins like any tap, and a loop can't wait to find out
 //!   which it is without being late. So the tap acts at once, and if it turns out
 //!   to be a hold, what it started is taken back.
 //!
@@ -33,6 +34,12 @@ const LATEST: f32 = 0.25;
 const LEAD: f32 = 0.02;
 /// Below this, what was ringing before the tap doesn't matter.
 const FAINT: f32 = 0.01;
+/// The guitar has started when it gets this loud, or this much louder than the
+/// hum and the ringing before it. Above the second level it always has.
+const STARTS: (f32, f32) = (0.016, 0.05);
+const STANDS_OUT: f32 = 4.0;
+/// How long a note has been going by the time it is noticed.
+const NOTICED: f32 = 0.002;
 const FADE: f32 = 0.005;
 /// A tail has ended after this long below hearing. Longer than any echo.
 const QUIET: f32 = 1.5;
@@ -42,6 +49,8 @@ const LONGEST_TAIL: f32 = 60.0;
 pub enum Mode {
     #[default]
     Empty,
+    /// Waiting for the guitar.
+    Armed,
     Recording,
     Playing,
     Layering,
@@ -126,10 +135,18 @@ struct Times {
     lead: usize,
     quiet: usize,
     tail: usize,
+    noticed: usize,
     fade: f32,
+    /// How quickly `level` falls, and `floor` falls and rises.
+    eases: [f32; 3],
 }
 
 pub struct Looper {
+    /// Off, recording starts with the tap itself.
+    pub wait_for_guitar: bool,
+    /// How loud the guitar is, and how loud it has been at its quietest lately.
+    level: f32,
+    floor: f32,
     t: Times,
     mode: Mode,
     /// The loop in use, and the one before it, for undoing a clear or a load.
@@ -164,7 +181,9 @@ impl Looper {
             lead: n(LEAD),
             quiet: n(QUIET),
             tail: n(LONGEST_TAIL),
+            noticed: n(NOTICED),
             fade: 1.0 / (FADE * sr),
+            eases: [0.05, 0.05, 3.0].map(|secs| 1.0 - (-1.0 / (secs * sr)).exp()),
         };
         let empty = || Loop {
             layers: (0..MAX_LAYERS).map(|_| Layer { audio: vec![[0.0; 2]; t.max], from: 0, filled: 0 }).collect(),
@@ -173,6 +192,9 @@ impl Looper {
             loaded: false,
         };
         Self {
+            wait_for_guitar: true,
+            level: 0.0,
+            floor: 0.0,
             t,
             mode: Mode::Empty,
             loops: [empty(), empty()],
@@ -216,7 +238,7 @@ impl Looper {
     pub fn length(&self) -> usize {
         let l = &self.loops[self.now];
         match self.mode {
-            Mode::Empty => 0,
+            Mode::Empty | Mode::Armed => 0,
             Mode::Recording => l.layers[0].filled,
             _ => l.len,
         }
@@ -237,7 +259,7 @@ impl Looper {
     pub fn can_undo(&self) -> bool {
         let l = &self.loops[self.now];
         let swap = (l.count == 0 || l.loaded) && self.loops[1 - self.now].count > 0;
-        matches!(self.mode, Mode::Recording | Mode::Layering) || l.count > 1 || swap
+        matches!(self.mode, Mode::Armed | Mode::Recording | Mode::Layering) || l.count > 1 || swap
     }
 
     /// The button went down `age` frames ago.
@@ -249,7 +271,9 @@ impl Looper {
         let age = age.min(self.t.latest);
         self.down = Some(Down { frames: age, before: self.mode });
         match self.mode {
+            Mode::Empty if self.wait_for_guitar => self.mode = Mode::Armed,
             Mode::Empty => self.record(age),
+            Mode::Armed => self.mode = Mode::Empty,
             Mode::Recording => self.close(age, fx, s),
             Mode::Playing => self.layer(age),
             Mode::Layering => {
@@ -266,6 +290,21 @@ impl Looper {
         }
     }
 
+    /// Stops at once. A recording or a layer ends here and is kept.
+    pub(crate) fn stop_now(&mut self, age: usize, fx: &Effects, s: &Settings) {
+        self.down = None;
+        match self.mode {
+            Mode::Armed => self.mode = Mode::Empty,
+            Mode::Playing => self.stop(),
+            Mode::Recording | Mode::Layering => {
+                self.press(age, fx, s);
+                self.hold();
+                self.release();
+            }
+            Mode::Empty | Mode::Stopped => {}
+        }
+    }
+
     pub fn release(&mut self) {
         self.down = None;
     }
@@ -276,7 +315,7 @@ impl Looper {
         self.settle();
         let count = self.layers();
         match self.mode {
-            Mode::Recording => self.mode = Mode::Empty,
+            Mode::Recording | Mode::Armed => self.mode = Mode::Empty,
             Mode::Layering => self.drop_take(),
             _ if count > 1 => {
                 self.loops[self.now].count -= 1;
@@ -297,7 +336,7 @@ impl Looper {
     pub fn clear(&mut self) {
         self.settle();
         match self.mode {
-            Mode::Recording => self.mode = Mode::Empty,
+            Mode::Recording | Mode::Armed => self.mode = Mode::Empty,
             Mode::Empty => {}
             _ => {
                 if self.mode == Mode::Layering {
@@ -383,6 +422,8 @@ impl Looper {
         self.past_at = (self.past_at + 1) & (self.past.len() - 1);
         self.past[self.past_at] = heard;
 
+        let started = self.listen(guitar * fx.input.now);
+
         // Read first, then write. What is recorded now, or still ringing, is being
         // heard live and must not come out of the loop as well until next time.
         let out = self.play();
@@ -402,6 +443,7 @@ impl Looper {
                 let pos = if self.pos == 0 { l.len - 1 } else { self.pos - 1 };
                 l.layers[l.count].add(pos, l.len, heard);
             }
+            Mode::Armed if started => self.record(self.t.noticed),
             _ => {}
         }
 
@@ -412,6 +454,16 @@ impl Looper {
             }
         }
         out
+    }
+
+    /// Whether the guitar is playing, going by the bare signal.
+    fn listen(&mut self, guitar: f32) -> bool {
+        let [fall, down, up] = self.t.eases;
+        let now = guitar.abs();
+        let started = now > (self.floor * STANDS_OUT).clamp(STARTS.0, STARTS.1);
+        self.level = now.max(self.level - self.level * fall);
+        self.floor += (self.level - self.floor) * if self.level < self.floor { down } else { up };
+        started
     }
 
     fn play(&mut self) -> Frame {
@@ -450,7 +502,7 @@ impl Looper {
         down.frames = down.frames.max(self.t.hold);
         let before = std::mem::replace(&mut down.before, Mode::Stopped);
         match (before, self.mode) {
-            (Mode::Empty, Mode::Recording) => self.mode = Mode::Empty,
+            (Mode::Empty, Mode::Armed | Mode::Recording) => self.mode = Mode::Empty,
             (Mode::Playing, Mode::Layering) => self.drop_take(),
             _ => {}
         }

@@ -17,6 +17,7 @@ use crate::AzulParams;
 enum Ask {
     Press(Instant),
     Release(Instant),
+    Stop(Instant),
     Undo,
     Clear,
     Save(Vec<Frame>),
@@ -59,7 +60,7 @@ pub struct Link {
     note: Mutex<Option<(String, Instant)>>,
 }
 
-const MODES: [Mode; 5] = [Mode::Empty, Mode::Recording, Mode::Playing, Mode::Layering, Mode::Stopped];
+const MODES: [Mode; 6] = [Mode::Empty, Mode::Armed, Mode::Recording, Mode::Playing, Mode::Layering, Mode::Stopped];
 
 impl Default for Link {
     fn default() -> Self {
@@ -95,6 +96,9 @@ impl Link {
     pub fn release(&self, when: Instant) {
         let _ = self.ask.try_send(Ask::Release(when));
     }
+    pub fn stop(&self, when: Instant) {
+        let _ = self.ask.try_send(Ask::Stop(when));
+    }
     pub fn undo(&self) {
         let _ = self.ask.try_send(Ask::Undo);
     }
@@ -105,7 +109,7 @@ impl Link {
     pub fn status(&self) -> Status {
         let rate = self.rate.load(Relaxed) as f32;
         Status {
-            mode: MODES[self.mode.load(Relaxed).min(4)],
+            mode: MODES[self.mode.load(Relaxed).min(MODES.len() - 1)],
             layers: self.layers.load(Relaxed),
             can_undo: self.can_undo.load(Relaxed),
             length: self.length.load(Relaxed) as f32 / rate,
@@ -217,11 +221,12 @@ impl Link {
     pub fn serve(&self, engine: &mut Engine, down: &mut Option<Instant>) {
         let rate = f64::from(self.rate.load(Relaxed));
         let Ok(asked) = self.asked.try_lock() else { return };
+        let age = |when: Instant| (when.elapsed().as_secs_f64() * rate) as usize;
         while let Ok(ask) = asked.try_recv() {
             match ask {
                 Ask::Press(when) => {
                     *down = Some(when);
-                    engine.press((when.elapsed().as_secs_f64() * rate) as usize);
+                    engine.press(age(when));
                 }
                 Ask::Release(when) => {
                     // If the news is late, the looper has not counted the whole hold.
@@ -230,6 +235,10 @@ impl Link {
                         engine.looper.hold();
                     }
                     engine.looper.release();
+                }
+                Ask::Stop(when) => {
+                    *down = None;
+                    engine.stop(age(when));
                 }
                 Ask::Undo => engine.looper.undo(),
                 Ask::Clear => engine.looper.clear(),

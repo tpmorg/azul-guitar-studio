@@ -231,6 +231,11 @@ impl Engine {
         self.looper.press(age, &self.fx, &self.settings);
     }
 
+    /// Stops the looper, `age` samples before the next one.
+    pub fn stop(&mut self, age: usize) {
+        self.looper.stop_now(age, &self.fx, &self.settings);
+    }
+
     pub fn process(&mut self, guitar: f32) -> (f32, f32) {
         // A bad sample from a host would otherwise circulate in the reverb forever.
         let guitar = if guitar.is_finite() { guitar.clamp(-8.0, 8.0) } else { 0.0 };

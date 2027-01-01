@@ -350,7 +350,7 @@ fn loops(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2) {
 
     // The one button. It acts when it goes down, not when it comes up.
     let color = match now.mode {
-        Mode::Layering => AMBER,
+        Mode::Layering | Mode::Armed => AMBER,
         Mode::Playing => GLOW,
         _ => LAMP,
     };
@@ -369,9 +369,17 @@ fn loops(ui: &mut Ui, ctx: &Ctx, touched: &mut Touched, at: Pos2) {
     }
     ui.data_mut(|d| d.insert_temp(held, (begins || down) && still));
     text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, "LOOP", 12.0, INK);
-    text(ui.painter(), r.center_bottom() + vec2(0.0, 21.0), Align2::CENTER_TOP, "HOLD TO STOP", 11.0, INK_SOFT);
+    text(ui.painter(), r.center_bottom() + vec2(0.0, 21.0), Align2::CENTER_TOP, if HAS_SPACE_BAR { "SPACE" } else { "TAP" }, 11.0, INK_SOFT);
 
-    counter(ui, &now, link.note(), color, Rect::from_min_size(at + vec2(122.0, 8.0), vec2(484.0, 88.0)));
+    let r = Rect::from_min_size(at + vec2(112.0, 36.0), vec2(62.0, 24.0));
+    if push(ui, r, "STOP", false).contains_pointer() && pressed {
+        link.stop(clicked());
+    }
+    text(ui.painter(), r.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, "STOP", 12.0, INK);
+    let other = if HAS_SPACE_BAR { "ESC" } else { "OR HOLD LOOP" };
+    text(ui.painter(), r.center_bottom() + vec2(0.0, 21.0), Align2::CENTER_TOP, other, 11.0, INK_SOFT);
+
+    counter(ui, &now, link.note(), color, Rect::from_min_size(at + vec2(204.0, 8.0), vec2(412.0, 88.0)));
 
     let taking = matches!(now.mode, Mode::Recording | Mode::Layering);
     let some = now.layers > 0;
@@ -409,6 +417,7 @@ fn counter(ui: &Ui, now: &looper::Status, note: Option<String>, color: Color32, 
     let words = match now.mode {
         Mode::Empty if HAS_SPACE_BAR => "TAP SPACE TO RECORD",
         Mode::Empty => "PRESS LOOP TO RECORD",
+        Mode::Armed => "PLAY TO START",
         Mode::Recording => "RECORDING",
         Mode::Playing => "LOOPING",
         Mode::Layering => "LAYERING",
@@ -418,7 +427,7 @@ fn counter(ui: &Ui, now: &looper::Status, note: Option<String>, color: Color32, 
     let ink = if matches!(now.mode, Mode::Empty | Mode::Stopped) { GLOW } else { color };
     p.text(pos2(left, r.top() + 24.0), Align2::LEFT_CENTER, words, wide(ui.ctx(), 14.0), ink);
     let time = match now.mode {
-        Mode::Empty => String::new(),
+        Mode::Empty | Mode::Armed => String::new(),
         Mode::Recording => clock(now.length),
         _ => format!("{} / {}", clock(now.position), clock(now.length)),
     };
@@ -427,7 +436,7 @@ fn counter(ui: &Ui, now: &looper::Status, note: Option<String>, color: Color32, 
     let bar = Rect::from_min_max(pos2(left, r.top() + 44.0), pos2(right, r.top() + 52.0));
     p.rect_filled(bar, 1.0, GLOW_DIM);
     let part = if now.mode == Mode::Recording { 1.0 } else { now.position / now.length.max(0.001) };
-    if now.mode != Mode::Empty {
+    if !matches!(now.mode, Mode::Empty | Mode::Armed) {
         p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * part.clamp(0.0, 1.0), bar.height())), 1.0, color);
     }
 
